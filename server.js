@@ -28,6 +28,7 @@ const CHARS = {
   hair:   { name: 'Патлатый',  color: '#27ae60', special: 'scream', desc: 'Звуковая волна, отбрасывает' },
   frog:   { name: 'Жабоед',    color: '#8e44ad', special: 'tongue', desc: 'Язык-аркан, тянет к себе' },
   tongue: { name: 'Языкан',    color: '#e6b800', special: 'spit',   desc: 'Плевок дугой' },
+  ball:   { name: 'Бомбардир', color: '#e88fb4', special: 'ball',   desc: 'Мяч-рикошет от пола и стен' },
 };
 
 // ---------- Приёмы ----------
@@ -199,6 +200,9 @@ function doSpecial(p, o, t) {
     projectiles.push({ id: projId++, owner: p.id, kind, x: p.x + p.facing * 60, y: 110, vx: p.facing * 520, vy: 0, dmg: 8, push: 520, w: 55, h: 90, born: t });
   } else if (kind === 'spit') {
     projectiles.push({ id: projId++, owner: p.id, kind, x: p.x + p.facing * 50, y: 150, vx: p.facing * 560, vy: 520, grav: true, dmg: 9, push: 150, w: 26, h: 26, born: t });
+  } else if (kind === 'ball') {
+    // мяч: летит дугой, отскакивает от пола и один раз от стены
+    projectiles.push({ id: projId++, owner: p.id, kind, x: p.x + p.facing * 55, y: 60, vx: p.facing * 760, vy: 650, grav: true, bounce: true, dmg: 11, push: 260, w: 34, h: 34, born: t });
   } else if (kind === 'bite') {
     p.dash = t + 300; p.vx = p.facing * 1050;
   } else if (kind === 'tongue') {
@@ -273,9 +277,13 @@ function updateProjectiles(t, dt) {
   for (const pr of [...projectiles]) {
     pr.x += pr.vx * dt;
     if (pr.grav) { pr.vy -= GRAVITY * 0.6 * dt; pr.y += pr.vy * dt; }
+    if (pr.bounce) {
+      if (pr.y < 17) { pr.y = 17; pr.vy = Math.abs(pr.vy) * 0.72; if (pr.vy < 200) pr.vy = 420; }
+      if ((pr.x < 20 || pr.x > STAGE_W - 20) && !pr.walled) { pr.walled = true; pr.vx = -pr.vx; pr.x = Math.max(20, Math.min(STAGE_W - 20, pr.x)); }
+    }
     const owner = players[pr.owner];
     const o = owner && opponentOf(owner);
-    let gone = pr.x < -50 || pr.x > STAGE_W + 50 || pr.y < 0 || t - pr.born > 4000;
+    let gone = pr.x < -50 || pr.x > STAGE_W + 50 || pr.y < 0 || t - pr.born > (pr.bounce ? 3200 : 4000);
     if (!gone && o && !o.dead && match.phase === 'fight') {
       const top = o.y + (o.crouch ? 105 : 175), bottom = o.y;
       if (Math.abs(o.x - pr.x) < 30 + pr.w / 2 && pr.y - pr.h / 2 < top && pr.y + pr.h / 2 > bottom) {
