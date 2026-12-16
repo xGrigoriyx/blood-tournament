@@ -149,6 +149,12 @@ function noise() {
 function zap(type) {          // звуки спецприёмов
   if (!actx) return;
   const t = actx.currentTime;
+  if (type === 'ball') {   // глухой удар по мячу
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.frequency.setValueAtTime(180, t); o.frequency.exponentialRampToValueAtTime(60, t + 0.12);
+    g.gain.setValueAtTime(0.7, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+    o.connect(g).connect(sfx); o.start(t); o.stop(t + 0.2); return;
+  }
   if (type === 'bolt' || type === 'spit' || type === 'bite') {
     const n = noise(), f = actx.createBiquadFilter(), g = actx.createGain();
     f.type = type === 'bolt' ? 'highpass' : 'bandpass'; f.frequency.value = type === 'bolt' ? 2500 : type === 'spit' ? 900 : 400;
@@ -532,6 +538,16 @@ function drawProj(p, t) {
   } else if (p.k === 'scream') {
     ctx.strokeStyle = 'rgba(120,255,140,.8)'; ctx.lineWidth = 5;
     for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.arc(x - p.f * i * 18, y, 26 + i * 14 + Math.sin(t / 40) * 4, -0.9, 0.9); if (p.f < 0) { ctx.beginPath(); ctx.arc(x - p.f * i * 18, y, 26 + i * 14, Math.PI - 0.9, Math.PI + 0.9); } ctx.stroke(); }
+  } else if (p.k === 'ball') {
+    // футбольный мяч, крутится
+    ctx.save(); ctx.translate(x, y); ctx.rotate(t / 60 * p.f);
+    ctx.fillStyle = '#fff'; ctx.strokeStyle = '#222'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(0, 0, 17, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#222';
+    const pent = (cx, cy, r) => { ctx.beginPath(); for (let i = 0; i < 5; i++) { const a = i * 1.2566 - 1.57; ctx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r); } ctx.fill(); };
+    pent(0, 0, 6); for (let i = 0; i < 5; i++) { const a = i * 1.2566 - 1.57; pent(Math.cos(a) * 14, Math.sin(a) * 14, 4); }
+    ctx.restore();
+    ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.beginPath(); ctx.ellipse(x, GROUND + 3, 16, 4, 0, 0, Math.PI * 2); ctx.fill();
   } else if (p.k === 'spit') {
     ctx.fillStyle = '#9be63a'; ctx.beginPath(); ctx.ellipse(x, y, 15, 11, 0, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = 'rgba(155,230,58,.4)'; ctx.beginPath(); ctx.ellipse(x - p.f * 18, y + 4, 10, 7, 0, 0, Math.PI * 2); ctx.fill();
@@ -546,6 +562,7 @@ function fatalityLook(f, t) {
   if (fatal.kind === 'bite') return el > 500 ? { noHead: true } : {};
   if (fatal.kind === 'scream') return el < 1300 ? { headScale: 1 + el / 500 } : { noHead: true };
   if (fatal.kind === 'tongue') return el > 400 ? { alpha: Math.max(0, 1 - (el - 400) / 700), scaleY: Math.max(0.05, 1 - (el - 400) / 800) } : {};
+  if (fatal.kind === 'ball') return el > 700 ? { scaleY: Math.max(0.08, 1 - (el - 700) / 120) } : {};
   if (fatal.kind === 'spit') return el > 400 ? { tint: 'hue-rotate(80deg) saturate(2)', scaleY: Math.max(0.05, 1 - (el - 400) / 1400) } : {};
   return {};
 }
@@ -581,6 +598,21 @@ function drawFatalityFx(t) {
       ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(lerp(x0, x, Math.min(1, el / 300)), lerp(y0, sy(110), Math.min(1, el / 300))); ctx.stroke();
     }
     once('gulp', 1100, () => { play('hit', 0.45, 1); burst(views[fatal.by] ? sx(views[fatal.by].x) : x, sy(150), 25, '#c4100c', 300, 1200, 5); });
+  } else if (fatal.kind === 'ball') {
+    // с неба падает гигантский мяч и расплющивает
+    const R = 120;
+    let by = el < 700 ? lerp(-R * 2, GROUND - R, Math.pow(el / 700, 2)) : GROUND - R - Math.abs(Math.sin((el - 700) / 260)) * 160 * Math.max(0, 1 - (el - 700) / 1600);
+    let bx = el < 700 ? x : x + (el - 700) * 0.35;
+    if (el < 2600) {
+      ctx.save(); ctx.translate(bx, by); ctx.rotate(el / 300);
+      ctx.fillStyle = '#fff'; ctx.strokeStyle = '#222'; ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#222';
+      const pent = (cx, cy, r) => { ctx.beginPath(); for (let i = 0; i < 5; i++) { const a = i * 1.2566 - 1.57; ctx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r); } ctx.fill(); };
+      pent(0, 0, 40); for (let i = 0; i < 5; i++) { const a = i * 1.2566 - 1.57; pent(Math.cos(a) * 98, Math.sin(a) * 98, 26); }
+      ctx.restore();
+    }
+    once('squash', 700, () => { burst(x, GROUND - 20, 90, '#c4100c', 800, 1500, 7); play('hit', 0.45, 1); play('death2', 0.9, 1); shakeT = performance.now() + 600; shakeA = 16; });
   } else if (fatal.kind === 'spit') {
     if (el < 400) { ctx.fillStyle = '#9be63a'; ctx.beginPath(); ctx.arc(lerp(sx(views[fatal.by].x), x, el / 400), sy(150), 18, 0, Math.PI * 2); ctx.fill(); }
     if (el > 400 && el < 2200) { ctx.fillStyle = 'rgba(140,220,50,.7)'; ctx.beginPath(); ctx.ellipse(x, GROUND + 6, 30 + (el - 400) / 18, 9, 0, 0, Math.PI * 2); ctx.fill();
