@@ -8,8 +8,10 @@ const { Server } = require('socket.io');
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
-app.use(express.static(__dirname + '/public'));
-app.use('/three', express.static(__dirname + '/node_modules/three'));
+app.use(require('compression')());   // gzip для js/json — загрузка быстрее
+// модели, звуки и картинки кешируются браузером, код проверяется на обновления
+app.use(express.static(__dirname + '/public', { setHeaders: (res, path) => { if (/\.(glb|mp3|m4a|jpg|png|webp)$/.test(path)) res.setHeader('Cache-Control', 'public, max-age=86400'); } }));
+app.use('/three', express.static(__dirname + '/node_modules/three', { maxAge: '30d', immutable: true }));
 
 // ---------- Мир (1 единица = 1 см) ----------
 const STAGE_W = 1000;
@@ -669,7 +671,7 @@ function botThink(p, t) {
   if (first === 'd') { inp.d = 1; onAttack(p, B.plan.shift(), t); } else onAttack(p, first, t);
 }
 
-let last = now(), tickN = 0;
+let last = now(), tickN = 0, lastQ = '';
 interval = setInterval(() => {
   const t = now();
   const dt = Math.min((t - last) / 1000, 0.05);
@@ -732,10 +734,13 @@ interval = setInterval(() => {
       fb: (TRAINING || (!p.fbUsed && p.hp <= FB_HP)) && t >= p.fbCd && !p.dead && match && match.phase === 'fight', combo: p.combo, react: p.react, rt: t - p.reactT, bot: !!p.bot,
       leap: p.leaping, inv: t < p.invulnUntil,
     }));
+    const qArr = queue.map(id => players[id] && { id, name: players[id].name, char: players[id].char, score: players[id].score || 0, bot: !!players[id].bot }).filter(Boolean);
+    const qJson = JSON.stringify(qArr);
+    const qOut = (qJson !== lastQ || tickN % 60 === 0) ? qArr : undefined; lastQ = qJson;
     emit('state', {
       phase: match ? match.phase : 'waiting', round: match ? match.round : 0,
       timer: match ? Math.ceil(match.timer) : 0, fighters: fs,
-      queue: queue.map(id => players[id] && { id, name: players[id].name, char: players[id].char, score: players[id].score || 0, bot: !!players[id].bot }).filter(Boolean),
+      queue: qOut,
       proj: projectiles.map(p => ({ id: p.id, k: p.kind, x: Math.round(p.x), y: Math.round(p.y), f: Math.sign(p.vx), o: p.owner })),
       fin: match && match.finisher ? { ...match.finisher, el: t - match.finisher.t } : null,
       cine: match && match.cine ? { by: match.cine.by, victim: match.cine.victim, el: t - match.cine.t } : null,
@@ -848,6 +853,7 @@ const mainRoom = createRoom('main');
 rooms.set('main', mainRoom);
 io.on('connection', (socket) => {
   socket.emit('chars', CHARS);
+  socket.on('pg', (cb) => { if (typeof cb === 'function') cb(); });   // замер пинга
   socket.once('join', (data) => {
     let room = mainRoom;
     if (data && data.mode === 'training') { room = createRoom('tr_' + socket.id, { training: true }); rooms.set(room.name, room); }
