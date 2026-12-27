@@ -305,7 +305,7 @@ export function buildArena(scene) {
   scene.add(new THREE.HemisphereLight('#7a5a7a', '#1a0a08', 0.75));
   const key = new THREE.DirectionalLight('#ffd8b0', 2.4);
   key.position.set(4, 9, 7); key.castShadow = true;
-  key.shadow.mapSize.set(4096, 4096); key.shadow.radius = 3;
+  key.shadow.mapSize.set(2048, 2048); key.shadow.radius = 3;
   const sc = key.shadow.camera; sc.left = -8; sc.right = 8; sc.top = 6; sc.bottom = -3; sc.near = 1; sc.far = 30;
   key.shadow.bias = -0.0004; key.shadow.normalBias = 0.02;
   scene.add(key); scene.add(key.target);
@@ -357,6 +357,10 @@ export function buildArena(scene) {
   water.rotation.x = -Math.PI / 2; water.position.set(0, -0.12, MOAT_Z);
   water.material.uniforms.size.value = 1.6;
   scene.add(water);
+  // отражение в воде — самая дорогая часть (сцена рисуется второй раз); на слабых ПК обновляем реже
+  A.waterEvery = 1; let wF = 0;
+  const wOrig = water.onBeforeRender.bind(water);
+  water.onBeforeRender = (...a) => { if (++wF % A.waterEvery === 0) wOrig(...a); };
   A.water = water;
   // берега рва и стенки канала
   const curbMat = new THREE.MeshStandardMaterial({ color: '#3a302c', roughness: 0.8 });

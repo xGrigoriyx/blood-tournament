@@ -22,7 +22,7 @@ const ease = t => t * t * (3 - 2 * t);
 const Q = new URLSearchParams(location.search);
 
 // ================= Рендер =================
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -31,10 +31,13 @@ renderer.toneMappingExposure = 1.2;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 $('view').appendChild(renderer.domElement);
 const scene = new THREE.Scene();
+if (Q.get('stats')) { window.__R = renderer; window.__S = scene; }
 const camera = new THREE.PerspectiveCamera(36, innerWidth / innerHeight, 0.05, 400);
 camera.position.set(0, 2.5, 10);
+camera.layers.enable(1);   // слой 1 — частицы: видны в камере, но не в отражении воды
 // сглаживание MSAA в цепочке постобработки
-const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(innerWidth, innerHeight, { samples: 4, type: THREE.HalfFloatType }));
+const RT = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { samples: 4, type: THREE.HalfFloatType });
+const composer = new EffectComposer(renderer, RT);
 composer.addPass(new RenderPass(scene, camera));
 // мягкие контактные тени (ambient occlusion)
 let gtao = null;
@@ -83,7 +86,31 @@ function resize() {
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
 }
 addEventListener('resize', resize); resize();
+// ---- адаптивное качество: если кадров мало — снижаем нагрузку ----
+const QUAL = [
+  { pr: 0.7, samples: 0, bloom: false, shadow: false, water: 3 },
+  { pr: 1.0, samples: 2, bloom: true, shadow: true, water: 2 },
+  { pr: Math.min(devicePixelRatio, 1.5), samples: 4, bloom: true, shadow: true, water: 1 },
+];
+let qLevel = Q.get('q') != null ? +Q.get('q') : 2, qAcc = 0, qN = 0, qGood = 0, qRaised = false;
+function applyQuality() {
+  const L = QUAL[qLevel];
+  renderer.setPixelRatio(L.pr); for (const rt of [composer.renderTarget1, composer.renderTarget2]) { rt.samples = L.samples; rt.dispose(); }
+  bloom.enabled = L.bloom;
+  if (renderer.shadowMap.enabled !== L.shadow) { renderer.shadowMap.enabled = L.shadow; scene.traverse(o => { if (o.material) [].concat(o.material).forEach(m => m.needsUpdate = true); }); }
+  arena.waterEvery = L.water;
+  resize();
+}
+function trackQuality(dtRaw) {
+  if (Q.get('q') != null || document.hidden || dtRaw > 0.25) return;
+  qAcc += dtRaw; qN++;
+  if (qAcc < 2) return;
+  const fps = qN / qAcc; qAcc = 0; qN = 0;
+  if (fps < 45 && qLevel > 0) { qLevel--; qGood = 0; applyQuality(); }
+  else if (fps > 58 && qLevel < 2 && !qRaised && ++qGood >= 4) { qLevel++; qRaised = true; qGood = 0; applyQuality(); }
+}
 const arena = buildArena(scene);
+if (qLevel !== 2) applyQuality();
 arena.onThunder = () => {};   // гром в небе без звука
 arena.onJet = (j) => { const d = Math.abs(j.x - camLook.x); if (d < 12) play('fire', 1, 0.11 * (1 - d / 14)); };
 { const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; scene.environmentIntensity = 0.1; }
@@ -109,7 +136,9 @@ socket.on('feed', msg => {
   while (box.children.length > 6) box.firstChild.remove();
 });
 
+let lastQueue = [];
 socket.on('state', s => {
+  if (s.queue) lastQueue = s.queue; else s.queue = lastQueue;   // очередь приходит только при изменении
   S = s; recvAt = now();
   if (s.phase !== phase) onPhase(s.phase, phase);
   if (s.round !== lastRound && s.phase === 'intro') newRound(s);
@@ -225,7 +254,14 @@ function updateFighters(dt, t) {
     const v = F.get(f.id);
     if (!v) continue;
     const at = f.act ? f.at + (S.freeze ? 0 : lag) : 0;
-    let tx = WX(f.x + (S.freeze ? 0 : f.vx * lag / 1000)), ty = Math.max(0, f.y + (S.freeze || f.y <= 0 ? 0 : f.vy * lag / 1000)) * 0.01;
+    let vx = f.vx, lead = lag;
+    if (f.id === myId && S.phase === 'fight' && !S.freeze && !f.act && f.y <= 0 && !f.stun && !f.down && !f.dead && !f.dizzy && !f.dash) {
+      // предсказание своего шага: двигаемся по нажатой клавише, не дожидаясь ответа сервера
+      const dir = inp.b || inp.d || inp.u ? 0 : (inp.r || 0) - (inp.l || 0);
+      vx = dir === 0 ? 0 : dir * (dir === f.facing ? 260 : 190);
+      lead = Math.min(250, lag + rtt);
+    }
+    let tx = WX(Math.max(40, Math.min(960, f.x + (S.freeze ? 0 : vx * lead / 1000)))), ty = Math.max(0, f.y + (S.freeze || f.y <= 0 ? 0 : f.vy * lag / 1000)) * 0.01;
     if (Math.abs(tx - v.x) > 1.2) v.x = tx;
     v.x += (tx - v.x) * Math.min(1, dt * 18);
     v.y += (ty - v.y) * Math.min(1, dt * 20);
@@ -799,37 +835,40 @@ function smallText(text, color, ms = 1200) {
   const el = $('small'); el.textContent = text; el.style.color = color; el.style.opacity = 1;
   clearTimeout(smallTimer); smallTimer = setTimeout(() => el.style.opacity = 0, ms);
 }
+function setT(el, v) { v = String(v); if (el._t !== v) { el._t = v; el.textContent = v; } }
+function setS(el, k, v) { const c = el._s || (el._s = {}); if (c[k] !== v) { c[k] = v; el.style[k] = v; } }
 function updateHud() {
   const show = S && S.fighters.length === 2 && phase !== 'waiting';
-  $('hud').style.display = show ? 'block' : 'none';
+  setS($('hud'), 'display', show ? 'block' : 'none');
   if (!show) return;
   S.fighters.forEach((f, i) => {
     const side = $(i === 0 ? 'sideL' : 'sideR');
     const pf = side.querySelector('.pf');
-    if (pf.dataset.c !== f.char) { pf.src = '/faces/' + f.char + '.jpg'; pf.dataset.c = f.char; pf.style.borderColor = CHARS[f.char] ? CHARS[f.char].color : '#d4a017'; }
-    side.querySelector('.nm').textContent = f.name + (f.id === myId ? ' (ты)' : '') + (CHARS[f.char] ? ' — ' + CHARS[f.char].name : '');
+    if (pf.dataset.c !== f.char) { pf.src = '/faces/' + f.char + '.jpg'; pf.dataset.c = f.char; setS(pf, 'borderColor', CHARS[f.char] ? CHARS[f.char].color : '#d4a017'); }
+    setT(side.querySelector('.nm'), f.name + (f.id === myId ? ' (ты)' : '') + (CHARS[f.char] ? ' — ' + CHARS[f.char].name : ''));
     const fill = side.querySelector('.fill'), dmg = side.querySelector('.dmg');
-    fill.style.width = f.hp + '%'; dmg.style.width = f.hp + '%';
+    setS(fill, 'width', f.hp + '%'); setS(dmg, 'width', f.hp + '%');
     fill.className = 'fill' + (f.hp < 25 ? ' crit' : f.hp < 50 ? ' low' : '');
     const segs = side.querySelectorAll('.meter div');
-    segs.forEach((sg, k) => { const v = clamp((f.meter - k * 50) * 2, 0, 100); sg.firstChild.style.width = v + '%'; sg.classList.toggle('full', v >= 100); });
+    segs.forEach((sg, k) => { const v = clamp((f.meter - k * 50) * 2, 0, 100); setS(sg.firstChild, 'width', v + '%'); sg.classList.toggle('full', v >= 100); });
     side.querySelectorAll('.wins span').forEach((w, k) => w.classList.toggle('on', f.wins > k));
     const sp = side.querySelectorAll('.sp b');
     sp[0].classList.toggle('rdy', f.cd1 <= 0); sp[1].classList.toggle('rdy', f.cd2 <= 0);
-    if (sp[2]) { sp[2].style.display = f.cd3 >= 0 ? '' : 'none'; sp[2].classList.toggle('rdy', f.cd3 === 0); }
+    if (sp[2]) { setS(sp[2], 'display', f.cd3 >= 0 ? '' : 'none'); sp[2].classList.toggle('rdy', f.cd3 === 0); }
     const tag = side.querySelector('.fbtag');
-    tag.style.display = f.fb && !f.dead ? 'block' : 'none';
-    tag.textContent = f.id === myId ? 'СМЕРТЕЛЬНЫЙ УДАР: Y' : 'СМЕРТЕЛЬНЫЙ УДАР';
+    setS(tag, 'display', f.fb && !f.dead ? 'block' : 'none');
+    setT(tag, f.id === myId ? 'СМЕРТЕЛЬНЫЙ УДАР: Y' : 'СМЕРТЕЛЬНЫЙ УДАР');
   });
-  $('timer').textContent = S.timer;
-  $('roundtxt').textContent = 'РАУНД ' + S.round;
+  setT($('timer'), S.timer);
+  setT($('roundtxt'), 'РАУНД ' + S.round);
 }
 function updateQueue(s) {
   const q = $('queue');
   if (!joined) return;
   const humans = s.queue.filter(p => !p.bot).length, bot = s.queue.some(p => p.bot);
-  q.innerHTML = '<h4>Очередь</h4>' + s.queue.map((p, i) => `<div>${i < 2 ? '⚔️' : (i - 1) + '.'} ${esc(p.name)}${p.id === myId ? ' (ты)' : ''} · ${p.score}🏆</div>`).join('')
+  const html = '<h4>Очередь</h4>' + s.queue.map((p, i) => `<div>${i < 2 ? '⚔️' : (i - 1) + '.'} ${esc(p.name)}${p.id === myId ? ' (ты)' : ''} · ${p.score}🏆</div>`).join('')
     + (humans === 1 && !bot && s.phase === 'waiting' ? '<button id="callBot">🤖 Позвать компьютер</button>' : '');
+  if (q._h === html) return; q._h = html; q.innerHTML = html;
   const b = $('callBot'); if (b) b.onclick = () => socket.emit('bot');
 }
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
@@ -915,6 +954,9 @@ const inp = { l: 0, r: 0, u: 0, d: 0, b: 0 };
 const KEYMAP = { KeyA: 'l', ArrowLeft: 'l', KeyD: 'r', ArrowRight: 'r', KeyW: 'u', ArrowUp: 'u', Space: 'u', KeyS: 'd', ArrowDown: 'd', KeyL: 'b', ShiftLeft: 'b' };
 const ATKMAP = { KeyJ: 'p', KeyK: 'k', KeyI: 's1', KeyO: 's2', KeyP: 's3', KeyU: 'g', KeyY: 'fb', KeyZ: 'p', KeyX: 'k', KeyC: 's1', KeyV: 's2', KeyB: 'g' };
 function sendInput() { socket.emit('in', inp); }
+// пинг до сервера — чтобы свой боец откликался на нажатия сразу, без задержки сети
+let rtt = 100;
+setInterval(() => { const t0 = now(); socket.emit('pg', () => { rtt = rtt * 0.7 + Math.min(400, now() - t0) * 0.3; }); }, 2000);
 let pendSpec = null;
 function myFighter() { return S && S.fighters.find(f => f.id === myId); }
 addEventListener('keydown', e => {
@@ -949,7 +991,8 @@ let last = now();
 function frame() {
   requestAnimationFrame(frame);
   const tn = now();
-  const dt = Math.min(0.05, (tn - last) / 1000); last = tn;
+  const dtRaw = (tn - last) / 1000, dt = Math.min(0.05, dtRaw); last = tn;
+  trackQuality(dtRaw);
   const t = tn / 1000;
   arena.update(t, dt);
   updateFighters(dt, t);
@@ -971,6 +1014,8 @@ function frame() {
   post.uniforms.tintK.value = cine ? 0.35 : 0; post.uniforms.time.value = t % 10;
   const fovT = 36 - PF.fov;
   if (Math.abs(camera.fov - fovT) > 0.01) { camera.fov = fovT; camera.updateProjectionMatrix(); }
+  // частицы: невидимые (прозрачность 0) не рисуем вовсе, видимые не рисуем в отражении воды
+  scene.traverse(o => { if (o.isSprite || o.isPoints) o.layers.mask = o.material.opacity > 0.004 ? 2 : 4; });
   composer.render();
 }
 

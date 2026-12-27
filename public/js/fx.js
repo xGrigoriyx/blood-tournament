@@ -48,6 +48,7 @@ export function makeRat() {
   r.traverse(o => { if (o.isMesh) o.castShadow = true; });
   return r;
 }
+const _sc = new THREE.Vector3();
 export class FX {
   constructor(scene) {
     this.scene = scene;
@@ -439,28 +440,25 @@ export class FX {
   }
 
   update(dt, camera) {
-    // кровь
-    const g = 9.8;
+    // кровь: живые капли пишем подряд и рисуем только их (count), а не все 900
+    const g = 9.8; let live = 0;
     for (let i = 0; i < this.NB; i++) {
       const b = this.bp[i];
-      if (b.life > 0) {
-        b.life -= dt;
-        b.v.y -= g * dt;
-        b.p.addScaledVector(b.v, dt);
-        if (b.p.y <= 0.01) {
-          b.life = 0;
-          if (Math.random() < 0.6) this.decal(b.p.x, b.p.z, rnd(0.05, 0.2) * b.s);
-        }
-        const sc = b.life > 0 ? b.s : 0;
-        _q.identity();
-        const stretch = Math.min(2.0, 1 + b.v.length() * 0.18);
-        _m.compose(b.p, _q.setFromUnitVectors(_s.set(0, 1, 0), _p.copy(b.v).normalize()), new THREE.Vector3(sc, sc * stretch, sc));
-        this.blood.setMatrixAt(i, _m);
-      } else if (b.s !== 0) {
-        b.s = 0; _m.makeScale(0, 0, 0); this.blood.setMatrixAt(i, _m);
+      if (b.life <= 0) continue;
+      b.life -= dt;
+      b.v.y -= g * dt;
+      b.p.addScaledVector(b.v, dt);
+      if (b.p.y <= 0.01) {
+        b.life = 0;
+        if (Math.random() < 0.6) this.decal(b.p.x, b.p.z, rnd(0.05, 0.2) * b.s);
+        continue;
       }
+      const sc = b.s, stretch = Math.min(2.0, 1 + b.v.length() * 0.18);
+      _m.compose(b.p, _q.setFromUnitVectors(_s.set(0, 1, 0), _p.copy(b.v).normalize()), _sc.set(sc, sc * stretch, sc));
+      this.blood.setMatrixAt(live++, _m);
     }
-    this.blood.instanceMatrix.needsUpdate = true;
+    this.blood.count = live; this.blood.visible = live > 0;
+    if (live) this.blood.instanceMatrix.needsUpdate = true;
     // искры
     for (let i = 0; i < this.NG; i++) {
       const q = this.gp[i];
