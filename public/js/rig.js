@@ -54,6 +54,8 @@ const LOOKS = {
   hair:   { jaw: 0.96, chin: 1.02, skinK: [1.023, 0.97, 0.879], body: '#2a9a50', pants: '#3a2a18', shoes: '#2a1a10', hairC: '#6a4520', skin: '#f0c8a8', scale: 1.0, belt: '#6a4520' },
   frog:   { body: '#8040b0', pants: '#24142e', shoes: '#1a1a1a', hairC: '#2a1a10', skin: '#d8c0a0', scale: 0.97, belt: '#9be04a' },
   tongue: { eyes: 1.35, jaw: 0.93, chin: 1.04, open: 0.6, skinK: [0.688, 0.726, 0.74], body: '#e8b400', pants: '#262018', shoes: '#3a1a10', hairC: '#3a2410', skin: '#e8c0a0', scale: 1.0, belt: '#c0392b' },
+  rat:    { body: '#2e5cc8', pants: '#2a52b0', shoes: '#1a1a1a', hairC: '#d8d4cc', skin: '#d8b0b0', scale: 0.98, belt: '#2e5cc8', animal: 'rat' },
+  babka:  { jaw: 1.12, chin: 0.98, glasses: '#e02020', leopard: true, body: '#c81e1e', pants: '#141414', shoes: '#b01818', hairC: '#3a1a16', skin: '#ecc2b0', scale: 0.94, belt: '#c81e1e' },
   ball:   { jaw: 1.24, chin: 0.98, glasses: true, skinK: [0.736, 0.765, 0.679], body: '#f08cb8', pants: '#24263a', shoes: '#f4f4f4', hairC: '#c89858', skin: '#f0c8b0', scale: 1.0, fat: true, belt: '#222' },
 };
 // кожа лягушки: зелёная, в пятнах и пупырышках
@@ -82,6 +84,33 @@ const headTex = {};
 function headTexture(c) {
   if (!headTex[c]) { const t = texLoader.load('/faces/head_' + c + '.jpg'); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; headTex[c] = t; }
   return headTex[c];
+}
+// шерсть крысы: серо-белая, штрихами
+let furTex = null;
+export function furTexture() {
+  if (furTex) return furTex;
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const g = c.getContext('2d'); g.fillStyle = '#c9c4bb'; g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 2600; i++) { const x = Math.random() * 256, y = Math.random() * 256, l = 150 + Math.random() * 105; g.strokeStyle = `rgba(${l},${l - 4},${l - 10},0.6)`; g.lineWidth = 1; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.random() * 3 - 1.5, y + 4 + Math.random() * 6); g.stroke(); }
+  for (let i = 0; i < 500; i++) { const x = Math.random() * 256, y = Math.random() * 256; g.strokeStyle = 'rgba(70,65,60,0.5)'; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.random() * 2 - 1, y + 5); g.stroke(); }
+  furTex = new THREE.CanvasTexture(c); furTex.colorSpace = THREE.SRGBColorSpace; furTex.wrapS = furTex.wrapT = THREE.RepeatWrapping; furTex.repeat.set(2, 2);
+  return furTex;
+}
+// красный леопардовый принт
+let leoTex = null;
+function leopardTexture() {
+  if (leoTex) return leoTex;
+  const c = document.createElement('canvas'); c.width = c.height = 512;
+  const g = c.getContext('2d');
+  g.fillStyle = '#c41a1a'; g.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 140; i++) {
+    const x = Math.random() * 512, y = Math.random() * 512, r = 6 + Math.random() * 9;
+    g.fillStyle = '#7a0a0a'; g.beginPath(); g.ellipse(x, y, r, r * 0.8, Math.random() * 3, 0, 7); g.fill();
+    g.strokeStyle = '#120404'; g.lineWidth = 3 + Math.random() * 2;
+    for (let k = 0; k < 3; k++) { const a = Math.random() * 6.28; g.beginPath(); g.arc(x, y, r + 1, a, a + 1 + Math.random()); g.stroke(); }
+  }
+  leoTex = new THREE.CanvasTexture(c); leoTex.colorSpace = THREE.SRGBColorSpace; leoTex.wrapS = leoTex.wrapT = THREE.RepeatWrapping; leoTex.repeat.set(2, 2);
+  return leoTex;
 }
 // перекраска текстуры одежды в цвет бойца (сохраняет складки и детали)
 const tintCache = new Map();
@@ -150,7 +179,7 @@ export class Rig {
       const n = o.name;
       const frog = char === 'frog';
       if (n === 'Wolf3D_Headwear' || o.material.name === 'Wolf3D_Headwear') { o.visible = false; return; }
-      if (frog && /Eye|Teeth|Head|Beard/.test(n)) { o.visible = false; return; }
+      if ((frog || look.animal) && /Eye|Teeth|Head|Beard/.test(n)) { o.visible = false; return; }
       if (/Beard/.test(n)) { o.visible = false; return; }
       if (o.morphTargetInfluences && look.open) o.morphTargetInfluences[0] = look.open;
       if (/Eye/.test(n) && look.eyes) {   // выпученные глаза
@@ -164,6 +193,7 @@ export class Rig {
       const m = src.clone();
       const mn = src.name;
       if (frog && /Outfit|Body|Skin/.test(mn)) { m.map = frogTexture(); m.color.set('#ffffff'); m.roughness = 0.55; m.metalness = 0; m.normalMap = null; m.roughnessMap = null; m.metalnessMap = null; }
+      else if (look.leopard && mn === 'Wolf3D_Outfit_Top') { m.map = leopardTexture(); m.color.set('#ffffff'); m.roughness = 0.7; }
       else if (mn === 'Wolf3D_Outfit_Top') { this._topMap = src.map; m.map = tintTexture(src.map, look.body, 0.15) || m.map; }
       else if (mn === 'Wolf3D_Outfit_Bottom') m.map = tintTexture(src.map, look.pants, 0.1) || m.map;
       else if (mn === 'Wolf3D_Outfit_Footwear') m.map = tintTexture(src.map, look.shoes, 0.2) || m.map;
@@ -180,6 +210,7 @@ export class Rig {
           pa.needsUpdate = true; o.geometry.computeVertexNormals();
         }
       }
+      else if (look.animal === 'rat' && mn === 'Wolf3D_Body') { m.map = furTexture(); m.color.set('#e8c8c8'); }
       else if (mn === 'Wolf3D_Body' && look.skinK) m.color.setRGB(look.skinK[0], look.skinK[1], look.skinK[2]);
       m.userData.base = m.color.clone();
       o.material = m;
@@ -337,15 +368,70 @@ export class Rig {
       this.attach('Spine2', spikes, [0, 0.1, -0.12]);
     }
     if (look.glasses) {   // очки
-      const gm = stdMat('#111', { roughness: 0.3, metalness: 0.4 });
+      const gm = stdMat(typeof look.glasses === 'string' ? look.glasses : '#111', { roughness: 0.3, metalness: 0.4 });
       const gl = new THREE.Group();
       for (const sx of [-1, 1]) {
-        const fr = new THREE.Mesh(new THREE.TorusGeometry(0.027, 0.0065, 8, 4), gm); fr.rotation.z = Math.PI / 4; fr.scale.set(1.35, 0.95, 1); fr.position.set(sx * 0.035, 0, 0); gl.add(fr);
+        const round = typeof look.glasses === 'string';
+        const fr = new THREE.Mesh(new THREE.TorusGeometry(0.027, 0.0065, 8, round ? 24 : 4), gm); fr.rotation.z = round ? 0 : Math.PI / 4; fr.scale.set(round ? 1.1 : 1.35, round ? 1.0 : 0.95, 1); fr.position.set(sx * 0.035, 0, 0); gl.add(fr);
         const lens = new THREE.Mesh(new THREE.PlaneGeometry(0.06, 0.04), new THREE.MeshStandardMaterial({ color: '#8090c0', transparent: true, opacity: 0.25, metalness: 0.9, roughness: 0.05 })); lens.position.set(sx * 0.035, 0, 0); gl.add(lens);
         const arm = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.005, 0.1), gm); arm.position.set(sx * 0.078, 0.005, -0.055); gl.add(arm);
       }
       const br = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.005, 0.005), gm); gl.add(br);
       this.attach('Head', gl, rel(0, 1.728, 0.134));
+    }
+    if (char === 'rat') {
+      const fur = new THREE.MeshStandardMaterial({ map: furTexture(), roughness: 0.9 });
+      const pink = stdMat('#e8a0a8', { roughness: 0.6 });
+      const rh = new THREE.Group();
+      const skull = new THREE.Mesh(new THREE.SphereGeometry(0.1, 24, 18), fur); skull.scale.set(1.0, 0.95, 1.1); skull.position.set(0, 0.02, -0.01); rh.add(skull);
+      const snout = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.2, 20), fur); snout.rotation.x = Math.PI / 2; snout.position.set(0, -0.02, 0.15); snout.scale.set(1, 1, 0.8); rh.add(snout);
+      const nose = new THREE.Mesh(new THREE.SphereGeometry(0.018, 12, 8), pink); nose.position.set(0, -0.005, 0.25); rh.add(nose);
+      for (const sx of [-1, 1]) {
+        const ear = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.012, 24), fur); ear.rotation.set(Math.PI / 2, 0, sx * 0.4); ear.position.set(sx * 0.085, 0.12, -0.02); rh.add(ear);
+        const inner = new THREE.Mesh(new THREE.CircleGeometry(0.058, 22), pink); inner.position.set(sx * 0.087, 0.12, -0.012); inner.rotation.z = sx * 0.4; rh.add(inner);
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.022, 14, 10), stdMat('#05060a', { roughness: 0.05, metalness: 0.3 })); eye.position.set(sx * 0.052, 0.04, 0.085); rh.add(eye);
+        const shine = new THREE.Mesh(new THREE.SphereGeometry(0.006, 6, 4), new THREE.MeshBasicMaterial({ color: '#ffffff' })); shine.position.set(sx * 0.055, 0.05, 0.105); rh.add(shine);
+        for (let k = 0; k < 4; k++) {   // усы
+          const w = new THREE.Mesh(new THREE.CylinderGeometry(0.0015, 0.0008, 0.16, 4), stdMat('#f0f0f0')); w.rotation.z = sx * (Math.PI / 2 - 0.25 + k * 0.17); w.rotation.y = sx * 0.3;
+          w.position.set(sx * 0.09, -0.02 + (k - 1.5) * 0.008, 0.2); rh.add(w);
+        }
+      }
+      for (const sx of [-1, 1]) { const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.026, 0.006), stdMat('#f2e6b0', { roughness: 0.3 })); tooth.position.set(sx * 0.007, -0.06, 0.205); rh.add(tooth); }
+      this.attach('Head', rh, rel(0, 1.72, 0.0));
+      // хвост
+      const tail = new THREE.Group();
+      const pts = []; for (let i = 0; i <= 10; i++) pts.push(new THREE.Vector3(Math.sin(i * 0.6) * 0.06, -i * 0.04 - Math.max(0, i - 6) * 0.03, -i * 0.07));
+      tail.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 30, 0.016, 8, false), pink));
+      this.ratTail = tail;
+      this.attach('Hips', tail, [0, -0.02, -0.12]);
+      // синий галстук
+      const tie = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.3, 0.01), stdMat('#1e6aff', { roughness: 0.5 }));
+      tie.geometry.translate(0, -0.15, 0);
+      this.attach('Spine2', tie, [0, 0.16, 0.115]);
+    }
+    if (char === 'babka') {
+      // тёмное каре до подбородка
+      const bobM = new THREE.MeshStandardMaterial({ color: look.hairC, roughness: 0.75, side: THREE.DoubleSide });
+      const top = new THREE.Mesh(new THREE.SphereGeometry(0.112, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.5), bobM); top.scale.set(1.05, 1.0, 1.1);
+      const bob = new THREE.Mesh(new THREE.CylinderGeometry(0.117, 0.13, 0.13, 26, 3, true, Math.PI * 0.3, Math.PI * 1.4), bobM);
+      bob.rotation.y = Math.PI; bob.position.y = -0.065;
+      const bg = new THREE.Group(); bg.add(top); bg.add(bob);
+      for (let i = 0; i < 8; i++) { const curl = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), bobM); const a = Math.PI * (0.35 + i / 7 * 1.3) + Math.PI; curl.position.set(Math.sin(a) * 0.125, -0.12, Math.cos(a) * 0.125); bg.add(curl); }
+      this.attach('Head', bg, rel(0, 1.735, 0.015));
+      // красная широкополая шляпа
+      const hm2 = stdMat('#c81818', { roughness: 0.85 });
+      const hatG = new THREE.Group();
+      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.25, 0.012, 32), hm2); brim.rotation.x = 0.12; hatG.add(brim);
+      const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.115, 0.1, 24), hm2); crown.position.y = 0.055; hatG.add(crown);
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.116, 0.116, 0.02, 24), stdMat('#5a0808')); band.position.y = 0.015; hatG.add(band);
+      this.hatMesh = this.attach('Head', hatG, rel(0, 1.815, 0.02));
+      // сканер штрихкодов в правой руке
+      const sc = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.11, 0.06), stdMat('#1a1a1a', { roughness: 0.4 })); sc.add(body);
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.05, 0.08), body.material); head.position.set(0, 0.07, 0.025); sc.add(head);
+      const win = new THREE.Mesh(new THREE.PlaneGeometry(0.06, 0.04), new THREE.MeshBasicMaterial({ color: '#ff2020' })); win.position.set(0, 0.07, 0.066); sc.add(win);
+      this.scanner = sc;
+      this.attach('RightHand', sc, [-0.08, 0, 0.03]);
     }
     if (char === 'tongue') {   // длинный язык до груди
       const pts = [new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, -0.02, 0.05), new THREE.Vector3(0, -0.12, 0.09), new THREE.Vector3(0, -0.24, 0.11), new THREE.Vector3(0, -0.34, 0.12)];

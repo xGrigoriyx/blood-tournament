@@ -4,10 +4,11 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { loadBase, Rig, LOOKS, ballTexture } from './rig.js';
 import { POSE, P, seqPose, mirror, approach, clonePose, walkPose, KEYS } from './poses.js';
 import { buildArena } from './arena.js';
-import { FX } from './fx.js';
+import { FX, makeRat } from './fx.js';
 import { initAudio, play, sfx, say, toggleMusic, Snd } from './audio.js';
 
 const $ = id => document.getElementById(id);
@@ -32,9 +33,32 @@ const camera = new THREE.PerspectiveCamera(36, innerWidth / innerHeight, 0.05, 4
 camera.position.set(0, 2.5, 10);
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
-const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.6, 0.45, 0.8);
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.9, 0.5, 0.72);
 composer.addPass(bloom);
+// экранные эффекты: хроматическая аберрация, обесцвечивание при нокауте, красный тон, зерно
+const post = new ShaderPass({
+  uniforms: { tDiffuse: { value: null }, chroma: { value: 0 }, desat: { value: 0 }, tint: { value: new THREE.Color(1, 0, 0) }, tintK: { value: 0 }, time: { value: 0 }, zoom: { value: 0 } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float chroma, desat, tintK, time, zoom; uniform vec3 tint; varying vec2 vUv;
+    float rnd(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233)) + time) * 43758.5453); }
+    void main(){
+      vec2 d = vUv - 0.5; float r = length(d);
+      vec3 c = vec3(0.0);
+      // радиальное размытие при сильном ударе
+      for (int i = 0; i < 4; i++) { float k = 1.0 - zoom * float(i) * 0.012; vec2 uv = 0.5 + d * k;
+        vec2 off = d * chroma * r;
+        c += vec3(texture2D(tDiffuse, uv + off).r, texture2D(tDiffuse, uv).g, texture2D(tDiffuse, uv - off).b); }
+      c *= 0.25;
+      float g = dot(c, vec3(0.299, 0.587, 0.114));
+      c = mix(c, vec3(g), desat);
+      c = mix(c, c * tint * 1.6, tintK);
+      c += (rnd(vUv) - 0.5) * 0.025;
+      gl_FragColor = vec4(c, 1.0);
+    }`,
+});
+composer.addPass(post);
 composer.addPass(new OutputPass());
+const PF = { chroma: 0, zoom: 0, desat: 0, desatT: 0, fov: 0 };
 function resize() {
   renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight);
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
@@ -89,7 +113,7 @@ function newRound(s) {
 function syncFighters(list) {
   if (!modelsReady) return;
   const ids = new Set(list.map(f => f.id));
-  for (const [id, v] of F) if (!ids.has(id)) { v.rig.dispose(); F.delete(id); }
+  for (const [id, v] of F) if (!ids.has(id)) { v.rig.dispose(); F.delete(id); for (const e of ['LeftHand', 'RightHand', 'LeftFoot', 'RightFoot']) fx.removeTrail(id + e); }
   for (const f of list) {
     let v = F.get(f.id);
     if (v && v.char !== f.char) { v.rig.dispose(); F.delete(f.id); v = null; }
@@ -192,9 +216,23 @@ function updateFighters(dt, t) {
     approach(v.cur, tgt, 1 - Math.exp(-k * dt));
     const rig = v.rig;
     rig.root.scale.setScalar(rig.look.scale);
-    rig.apply(v.cur, v.x + dx, v.y + dy, f.facing > 0 ? PI / 2 : -PI / 2);
+    // плавный разворот (через сторону камеры)
+    const yawT = f.facing > 0 ? PI / 2 : -PI / 2;
+    if (v.yaw === undefined) v.yaw = yawT;
+    if (Math.abs(v.yaw - yawT) > 0.001) { const d = yawT - v.yaw; v.yaw += Math.sign(d) * Math.min(Math.abs(d), dt * 22); }
+    rig.apply(v.cur, v.x + dx, v.y + dy, v.yaw);
+    // светящиеся шлейфы рук и ног во время ударов
+    if (!rig._tr) rig._tr = {};
+    const tcol = (CHARS[f.char] && CHARS[f.char].color) || '#ffffff';
+    for (const [end, mid] of [['LeftHand', 'LeftForeArm'], ['RightHand', 'RightForeArm'], ['LeftFoot', 'LeftLeg'], ['RightFoot', 'RightLeg']]) {
+      const a = rig.boneWorld(end, new THREE.Vector3()), b = rig.boneWorld(mid, new THREE.Vector3()).lerp(a, 0.45);
+      const prev = rig._tr[end]; const spd = prev ? prev.distanceTo(a) / Math.max(dt, 0.001) : 0; rig._tr[end] = a;
+      const atk = f.act && f.act !== 'thrown' && f.act !== 'fatality' && !f.hidden;
+      fx.trail(f.id + end, a, b, tcol, atk && spd > 3.2);
+    }
     if (sq) { rig.root.scale.set(rig.look.scale * sq[0], rig.look.scale * sq[1], rig.look.scale * sq[2]); rig.root.updateMatrixWorld(true); rig.updateExtras(); }
     rig.setVisible(!f.hidden && !hide);
+    if (rig.hatMesh) rig.hatMesh.visible = !f.hidden && !hide && !(S.proj || []).some(p => p.k === 'hat' && p.o === f.id);
     // вспышка при ударе / неуязвимость при вставании
     v.flash = Math.max(0, v.flash - dt * 6);
     rig.setFlash(v.flash * 0.07 + (f.inv && !f.down && !f.air && !f.dead ? (Math.sin(t * 30) * 0.5 + 0.5) * 0.15 : 0));
@@ -215,13 +253,19 @@ socket.on('hit', h => {
   const part = h.react === 'high' ? 'Head' : h.react === 'low' ? 'LeftLeg' : h.y > 150 ? 'Head' : 'Spine2';
   const pos = bodyPoint(v, part); pos.x -= dirx * 0.12; pos.z += 0.08;
   if (h.blocked) {
-    fx.spark(pos, '#ffd070', 16, 4.5, 0.3, 6); fx.flash(pos, 0.6, '#ffe0a0');
+    fx.spark(pos, '#ffd070', 22, 5, 0.3, 6); fx.flash(pos, 0.5, '#ffe0a0');
+    fx.shock(pos, 0.5, '#9ad0ff', 0.2); fx.pulse(pos, '#80b0ff', 14); fx.streak(pos, '#bfe0ff', 10, 7, 0.2, 3, 0.06);
     sfx('block'); shake = Math.max(shake, 0.04);
     return;
   }
   const n = Math.min(80, 6 + h.dmg * 3.2 * (h.heavy ? 1.4 : 1) + (h.ko ? 50 : 0));
   fx.bleed(pos, new THREE.Vector3(dirx, 0.25, 0), n, h.heavy ? 3.6 : 2.6);
-  fx.flash(pos, h.heavy ? 1.3 : 0.8, h.kind === 'bolt' ? '#9ad0ff' : '#ffffff');
+  fx.flash(pos, h.heavy ? 0.9 : 0.55, h.kind === 'bolt' ? '#9ad0ff' : '#ffffff');
+  fx.shock(pos, h.heavy ? 1.1 : 0.6, h.heavy ? '#ffb060' : '#fff0c0', h.heavy ? 0.3 : 0.2);
+  fx.pulse(pos, h.heavy ? '#ff7030' : '#ffc080', h.heavy ? 40 : 18);
+  fx.streak(pos, '#ffcc66', h.heavy ? 34 : 16, h.heavy ? 10 : 7, 0.32, 5, 0.07); fx.streak(pos, '#ff3010', h.heavy ? 14 : 6, 6, 0.4, 7, 0.05);
+  if (h.heavy) { fx.shock(pos, 1.6, '#ff6040', 0.4); PF.chroma = Math.max(PF.chroma, 0.016); PF.zoom = Math.max(PF.zoom, 0.6); PF.fov = Math.max(PF.fov, 1.8); }
+  else PF.chroma = Math.max(PF.chroma, 0.005);
   v.flash = 1;
   play('hit', h.heavy ? 0.85 : 1.05, h.heavy ? 1 : 0.8);
   sfx(h.heavy ? 'crack' : 'punch');
@@ -236,6 +280,8 @@ socket.on('hit', h => {
     sfx('crack'); setTimeout(() => sfx('gong'), 300);
     koCam = { id: h.id, t0: now() };
     whiteFlash(0.6); shake = 0.3;
+    PF.chroma = 0.03; PF.zoom = 1.2; PF.fov = 4; PF.desatT = now() + 1400;
+    fx.shock(pos, 2.4, '#ffffff', 0.5); fx.shock(pos, 1.6, '#ff2010', 0.45);
   }
 });
 let comboHide = {};
@@ -251,8 +297,8 @@ function showCombo(by, n, dmg) {
 socket.on('combo', c => smallText(c.name + '!', '#ff7a3a'));
 socket.on('special', d => {
   const v = view(d.id); if (!v) return;
-  const map = { bolt: 'bolt', scream: 'scream', spit: 'spit', ball: 'ball', bite: 'bite', teleport: 'teleport', claw: 'whooshBig', whirl: 'whooshBig', leap: 'whooshBig', whip: 'tongue', slide: 'dash', tongue: 'tongue' };
-  setTimeout(() => sfx(map[d.kind] || 'whoosh'), d.kind === 'bolt' || d.kind === 'ball' ? 240 : 30);
+  const map = { bolt: 'bolt', scream: 'scream', spit: 'spit', ball: 'ball', bite: 'bite', teleport: 'teleport', claw: 'whooshBig', whirl: 'whooshBig', leap: 'whooshBig', whip: 'tongue', slide: 'dash', tongue: 'tongue', laser: 'laser', hat: 'whooshBig', cheese: 'whoosh', rats: 'squeak', receipts: 'print' };
+  setTimeout(() => sfx(map[d.kind] || 'whoosh'), ['bolt', 'ball', 'laser', 'hat', 'cheese', 'rats', 'receipts'].includes(d.kind) ? 200 : 30);
   if (d.kind === 'bolt') {
     const t0 = now();
     const iv = setInterval(() => {
@@ -275,6 +321,7 @@ socket.on('tongue', d => {
 });
 socket.on('teleport', d => {
   const v = view(d.id); if (!v) return;
+  if (d.quiet) { const p1 = new THREE.Vector3(WX(d.x), 1, 0); fx.dust(p1, 8, '#4a3a3a', 1, 1.2); fx.streak(p1, '#ff3020', 20, 5, 0.3, 0); v.x = WX(d.x); return; }
   const p0 = new THREE.Vector3(v.x, 1, 0), p1 = new THREE.Vector3(WX(d.x), 1, 0);
   for (const p of [p0, p1]) { fx.dust(p, 10, '#4a6aa0', 1, 1.5); fx.spark(p, '#8ac8ff', 30, 4, 0.5, 0); fx.lightning(p.clone().add(new THREE.Vector3(0, 2.5, 0)), p.clone().add(new THREE.Vector3(0, -1, 0)), '#bfe0ff', 0.25, 10, 0.3); }
 });
@@ -293,7 +340,7 @@ socket.on('throw', d => { sfx('grab'); setTimeout(() => sfx('whooshBig'), 300); 
 socket.on('breaker', d => {
   const v = view(d.id); if (!v) return;
   const p = bodyPoint(v);
-  fx.ring(p, '#6ab8ff', 'x', 3, 0.6, 0.1); fx.spark(p, '#9ad0ff', 50, 6, 0.6, 1); fx.flash(p, 2, '#9ad0ff');
+  fx.ring(p, '#6ab8ff', 'x', 3, 0.6, 0.1); fx.spark(p, '#9ad0ff', 50, 6, 0.6, 1); fx.flash(p, 2, '#9ad0ff'); fx.shock(p, 2.2, '#6ab8ff', 0.45); PF.chroma = 0.025; PF.zoom = 0.8;
   sfx('boom'); shake = 0.25; whiteFlash(0.4);
 });
 socket.on('fbStart', d => {
@@ -343,6 +390,7 @@ function cineFrame(t) {
       const pos = bodyPoint(V, part);
       const dirx = Math.sign(V.x - A.x) || 1;
       fx.bleed(pos, new THREE.Vector3(dirx, 0.4, 0), 45, 3.5); fx.flash(pos, 1.6);
+      fx.shock(pos, 1.6, '#ff3010', 0.4); fx.streak(pos, '#ffd0a0', 30, 9, 0.3, 4, 0.07); PF.chroma = 0.025; PF.zoom = 0.8; PF.fov = 3;
       sfx('fbhit'); play('hit', 0.8, 1); if (idx % 2 === 0) play('hurt' + (1 + idx % 6), 0.9, 1);
       shake = 0.25; whiteFlash(0.35); V.flash = 1;
     }
@@ -358,7 +406,7 @@ function cineFrame(t) {
 }
 
 // ================= Добивания =================
-let bigBall = null, acid = null;
+let bigBall = null, acid = null, scanBar = null, ratSwarm = null;
 function once(key, fn) { if (!fin.done.has(key)) { fin.done.add(key); fn(); } }
 function fatalityFrame(t, dt) {
   if (!fin || !S) return null;
@@ -371,7 +419,7 @@ function fatalityFrame(t, dt) {
   let ap = null, vp = dizzy(), vk = 6, vdx = 0, vdy = 0, sq = null, hide = false;
   const vpos = () => bodyPoint(V);
   const K = fin.kind;
-  const bannerAt = { bolt: 2400, bite: 900, scream: 1900, tongue: 1700, spit: 2500, ball: 1400, sky: 3100 }[K] || 2000;
+  const bannerAt = { cheese: 2700, laser: 2500, bolt: 2400, bite: 900, scream: 1900, tongue: 1700, spit: 2500, ball: 1400, sky: 3100 }[K] || 2000;
   if (el > bannerAt) once('banner', () => { showBanner('ДОБИВАНИЕ', '', true); say('Добивание!'); });
   if (el > bannerAt + 2000) once('winner', () => showBanner(`${fin.name} ПОБЕДИЛ`, 'ДОБИВАНИЕ', false));
 
@@ -396,6 +444,79 @@ function fatalityFrame(t, dt) {
       sq = [1 + k * 0.4, Math.max(0.02, 1 - k), 1 + k * 0.4];
       if (Math.random() < 0.5) fx.dust(new THREE.Vector3(V.x + rnd(-0.3, 0.3), rnd(0, 1.5 * (1 - k)), 0), 1, '#444', 0.7, 0.6);
       hide = k >= 1;
+    }
+  } else if (K === 'cheese') {
+    ap = el < 700 ? seqPose('rats', 300, {}) : POSE.victory2;
+    if (el > 300 && !ratSwarm) {
+      ratSwarm = [];
+      for (let i = 0; i < 26; i++) {
+        const r = makeRat(); scene.add(r);
+        const side = i % 2 ? 1 : -1;
+        r.position.set(V.x + side * rnd(2.5, 5), 0, rnd(-1.2, 1.2));
+        ratSwarm.push({ r, h: rnd(0.15, 1.75), ox: rnd(-0.16, 0.16), oz: rnd(0.04, 0.16) * (Math.random() < 0.5 ? 1 : -1), sp: rnd(2.5, 4.5), delay: rnd(0, 500) });
+      }
+      sfx('squeak');
+    }
+    if (ratSwarm) {
+      for (const s of ratSwarm) {
+        const r = s.r;
+        if (el < 300 + s.delay) continue;
+        if (el < 2650) {
+          const tx = V.x + s.ox, tz = s.oz;
+          const dx = tx - r.position.x, dz = tz - r.position.z, d = Math.hypot(dx, dz);
+          if (d > 0.05) { const k = Math.min(1, s.sp * dt / d); r.position.x += dx * k; r.position.z += dz * k; r.rotation.set(0, Math.atan2(dx, dz), 0); r.position.y = Math.abs(Math.sin(t * 25 + s.h * 9)) * 0.02; }
+          else { r.position.y = Math.min(s.h, r.position.y + dt * 1.6); r.rotation.set(-1.3, s.oz > 0 ? 0 : Math.PI, Math.sin(t * 20 + s.h * 7) * 0.4); r.position.x = tx + Math.sin(t * 15 + s.h * 5) * 0.02; }
+        } else {   // разбегаются
+          const dir = r.position.x > V.x ? 1 : -1;
+          r.position.y = Math.max(0, r.position.y - dt * 4); r.rotation.set(0, dir * Math.PI / 2, 0); r.position.x += dir * dt * 4;
+        }
+      }
+      if (el > 600 && el < 2600 && (!fin.ns || now() - fin.ns > 260)) { fin.ns = now(); sfx('squeak'); if (Math.random() < 0.5) { const p = new THREE.Vector3(V.x + rnd(-0.15, 0.15), rnd(0.3, 1.7), 0.15); fx.bleed(p, new THREE.Vector3(rnd(-1, 1), 0.3, 0), 10, 2); } }
+    }
+    if (el > 900 && el < 2600) { vp = dizzy(); vp.hdp = rnd(-0.3, 0.3); vp.sr = rnd(-0.2, 0.2); vk = 25; V.rig.setTint('#3a0000', clamp((el - 900) / 1700, 0, 0.8)); }
+    if (el > 2600) {
+      once('bones', () => {
+        const p = new THREE.Vector3(V.x, 0.8, 0);
+        const bone = new THREE.MeshStandardMaterial({ color: '#efe6d0', roughness: 0.6 });
+        for (let i = 0; i < 16; i++) fx.addGib(new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, rnd(0.18, 0.45), 6), bone), p.clone().add(new THREE.Vector3(0, rnd(-0.6, 0.7), 0)), 0.5);
+        const skull = new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 10), bone); fx.addGib(skull, new THREE.Vector3(V.x, 1.6, 0), 0.4);
+        fx.bleed(p, new THREE.Vector3(0, 1, 0), 50, 3, 1.4); sfx('splat'); sfx('crack'); shake = 0.25;
+      });
+      hide = true;
+    }
+  } else if (K === 'laser') {
+    ap = el < 2300 ? seqPose('laser', 300, {}) : POSE.victory;
+    if (!scanBar) {
+      scanBar = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.025, 0.6), new THREE.MeshBasicMaterial({ color: '#ff2020', transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false }));
+      scene.add(scanBar);
+    }
+    const scanning = el > 300 && el < 2200;
+    scanBar.visible = scanning;
+    if (scanning) {
+      const yy = (Math.sin((el - 300) / 1900 * Math.PI * 5 - Math.PI / 2) * 0.5 + 0.5) * 1.9;
+      scanBar.position.set(V.x, yy, 0);
+      const from = A.rig.scanner ? A.rig.scanner.position.clone() : A.rig.headWorld();
+      if (!fin.nb || now() - fin.nb > 90) {
+        fin.nb = now();
+        fx.lightning(from, new THREE.Vector3(V.x + rnd(-0.25, 0.25), yy, 0.05), '#ff3030', 0.1, 3, 0.01);
+        fx.streak(new THREE.Vector3(V.x, yy, 0.1), '#ff4040', 3, 2, 0.25, 0, 0.03);
+        if (Math.random() < 0.35) sfx('laser');
+      }
+      V.rig.setTint('#ff1010', clamp((el - 300) / 1900, 0, 0.7));
+      vp = dizzy(); vp.hdp = rnd(-0.1, 0.1); vk = 20;
+    }
+    if (el > 2200) {
+      once('beep', () => {
+        sfx('beep'); smallText('ПИК! ПРОБИТО!', '#ff3030', 1500);
+        const p = new THREE.Vector3(V.x, 1.0, 0);
+        for (let i = 0; i < 26; i++) {   // ценники
+          const tag = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.07, 0.01), new THREE.MeshStandardMaterial({ color: i % 3 ? '#fff6c0' : '#ffd23a', roughness: 0.7, emissive: '#221100' }));
+          fx.addGib(tag, p.clone().add(new THREE.Vector3(rnd(-0.3, 0.3), rnd(-0.8, 0.8), 0)), 0.8);
+        }
+        fx.bleed(p, new THREE.Vector3(0, 1, 0), 60, 4, 1.4); fx.shock(p, 2.4, '#ff2020', 0.5); fx.streak(p, '#ff6060', 40, 8, 0.4, 3, 0.06);
+        sfx('splat'); shake = 0.3; whiteFlash(0.4); PF.chroma = 0.03;
+      });
+      hide = true;
     }
   } else if (K === 'bite') {
     ap = el < 700 ? seqPose('bite', clamp(el, 0, 300), {}) : el < 1300 ? POSE.stance : POSE.victory;
@@ -539,6 +660,8 @@ function fatalCam(V, el, dur, vdy = 0) {
   return { pos: new THREE.Vector3(cx + Math.sin(ang) * d, 1.3 + k * 0.3 + up * 0.25, Math.cos(ang) * d), look: new THREE.Vector3(cx, ly, 0), cut: false };
 }
 function clearFatality() {
+  if (scanBar) { scene.remove(scanBar); scanBar = null; }
+  if (ratSwarm) { for (const s of ratSwarm) scene.remove(s.r); ratSwarm = null; }
   if (bigBall) { scene.remove(bigBall); bigBall = null; }
   if (acid) { scene.remove(acid); acid = null; }
   for (const v of F.values()) v.ov = null;
@@ -551,7 +674,7 @@ function updateCamera(dt, t) {
   let pos, look, cut = false, kk = 5;
   const c = cineFrame(t);
   const fz = phase === 'fatality' || (phase === 'matchEnd' && fin) ? fatalityFrame(t, dt) : null;
-  if (!fin && (bigBall || acid)) clearFatality();
+  if (!fin && (bigBall || acid || scanBar || ratSwarm)) clearFatality();
   if (fin && phase !== 'fatality' && phase !== 'matchEnd') { clearFatality(); fin = null; }
   if (!cine && !fin) for (const v of F.values()) v.ov = null;
   if (c) { pos = c.pos; look = c.look; cut = c.cut; kk = 10; }
@@ -621,6 +744,7 @@ function updateHud() {
     side.querySelectorAll('.wins span').forEach((w, k) => w.classList.toggle('on', f.wins > k));
     const sp = side.querySelectorAll('.sp b');
     sp[0].classList.toggle('rdy', f.cd1 <= 0); sp[1].classList.toggle('rdy', f.cd2 <= 0);
+    if (sp[2]) { sp[2].style.display = f.cd3 >= 0 ? '' : 'none'; sp[2].classList.toggle('rdy', f.cd3 === 0); }
     const tag = side.querySelector('.fbtag');
     tag.style.display = f.fb && !f.dead ? 'block' : 'none';
     tag.textContent = f.id === myId ? 'СМЕРТЕЛЬНЫЙ УДАР: Y' : 'СМЕРТЕЛЬНЫЙ УДАР';
@@ -655,7 +779,7 @@ function buildLobby() {
 function showInfo() {
   const ch = CHARS[chosen]; if (!ch) return;
   const h = document.querySelector('#info h2'); h.textContent = ch.name; h.style.color = ch.color;
-  document.querySelector('#info p').innerHTML = `<b>I</b> (или ↓→ J) — ${ch.d1}<br><b>O</b> (или ←→ K) — ${ch.d2}`;
+  document.querySelector('#info p').innerHTML = `<b>I</b> (или ↓→ J) — ${ch.d1}<br><b>O</b> (или ←→ K) — ${ch.d2}` + (ch.d3 ? `<br><b>P</b> — ${ch.d3}` : '');
   buildMoves();
 }
 function makePreview() {
@@ -702,7 +826,7 @@ function buildMoves() {
     ['J, J, K', 'Комбо «Тройка» — сбивает с ног'], ['J, K, J', 'Колено и апперкот — подбрасывает'], ['J, J, S+J', 'Комбо «Ракета» — подбрасывает'],
     ['K, K, K', 'Комбо «Вертушка»'], ['K, J, J', 'Локоть и апперкот'], ['S + J', 'Апперкот (подбрасывает для жонглирования)'],
     ['S + K', 'Подсечка (блок — только сидя)'], ['← + K', 'Удар ногой с разворота'], ['→ + J', 'Удар сверху (блок — только стоя)'],
-    ['U', 'Бросок (блок не спасает)'], ['I  или  ↓ → J', ch.d1], ['O  или  ← → K', ch.d2], ['удар + I/O', 'Отмена удара в спецприём, если попал'],
+    ['U', 'Бросок (блок не спасает)'], ['I  или  ↓ → J', ch.d1], ['O  или  ← → K', ch.d2], ...(ch.d3 ? [['P', ch.d3]] : []), ['удар + I/O', 'Отмена удара в спецприём, если попал'],
     ['→ → / ← ←', 'Рывок вперёд / отскок назад'], ['L во время комбо', 'ПРОЛОМ — сбросить чужое комбо (полшкалы)'],
     ['Y  или  I + O', 'СМЕРТЕЛЬНЫЙ УДАР — когда здоровья 30% и меньше, раз за бой'],
     ['Добивание: I', 'Своё добивание бойца (подойди близко)'], ['Добивание: O', '«В небеса» — апперкот и взрыв (вплотную)'],
@@ -713,7 +837,7 @@ function buildMoves() {
 // ================= Управление =================
 const inp = { l: 0, r: 0, u: 0, d: 0, b: 0 };
 const KEYMAP = { KeyA: 'l', ArrowLeft: 'l', KeyD: 'r', ArrowRight: 'r', KeyW: 'u', ArrowUp: 'u', Space: 'u', KeyS: 'd', ArrowDown: 'd', KeyL: 'b', ShiftLeft: 'b' };
-const ATKMAP = { KeyJ: 'p', KeyK: 'k', KeyI: 's1', KeyO: 's2', KeyU: 'g', KeyY: 'fb', KeyZ: 'p', KeyX: 'k', KeyC: 's1', KeyV: 's2', KeyB: 'g' };
+const ATKMAP = { KeyJ: 'p', KeyK: 'k', KeyI: 's1', KeyO: 's2', KeyP: 's3', KeyU: 'g', KeyY: 'fb', KeyZ: 'p', KeyX: 'k', KeyC: 's1', KeyV: 's2', KeyB: 'g' };
 function sendInput() { socket.emit('in', inp); }
 let pendSpec = null;
 function myFighter() { return S && S.fighters.find(f => f.id === myId); }
@@ -762,6 +886,13 @@ function frame() {
   $('whiteflash').style.opacity = whiteLevel;
   fill.position.copy(camera.position).add(new THREE.Vector3(0.3, 0.4, 0)); fill.intensity = $('lobby').style.display !== 'none' ? 7 : 3;
   arena.key.target.position.set(camLook.x, 0, 0); arena.key.position.set(camLook.x + 4, 9, 7);
+  PF.chroma = Math.max(0.0015, PF.chroma - dt * 0.12); PF.zoom = Math.max(0, PF.zoom - dt * 5); PF.fov = Math.max(0, PF.fov - dt * 14);
+  const dTarget = now() < PF.desatT ? 0.75 : (phase === 'fatality' ? 0.25 : 0);
+  PF.desat += (dTarget - PF.desat) * Math.min(1, dt * 4);
+  post.uniforms.chroma.value = PF.chroma; post.uniforms.zoom.value = PF.zoom; post.uniforms.desat.value = PF.desat;
+  post.uniforms.tintK.value = cine ? 0.35 : 0; post.uniforms.time.value = t % 10;
+  const fovT = 36 - PF.fov;
+  if (Math.abs(camera.fov - fovT) > 0.01) { camera.fov = fovT; camera.updateProjectionMatrix(); }
   composer.render();
 }
 

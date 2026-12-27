@@ -6,12 +6,54 @@ import { ballTexture, faceTexture } from './rig.js';
 const rnd = (a, b) => a + Math.random() * (b - a);
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _p = new THREE.Vector3(), _e = new THREE.Euler();
 
+function canvasTex(size, draw) {
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  draw(c.getContext('2d'), size);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+// клуб дыма: много мягких пятен
+const smokeTexture = () => canvasTex(128, (g, S) => {
+  for (let i = 0; i < 22; i++) {
+    const x = S / 2 + rnd(-24, 24), y = S / 2 + rnd(-24, 24), r = rnd(14, 40);
+    const gr = g.createRadialGradient(x, y, 0, x, y, r);
+    gr.addColorStop(0, 'rgba(255,255,255,0.22)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, S, S);
+  }
+});
+// брызги крови для луж: неровное пятно с каплями
+const splatTexture = () => canvasTex(256, (g, S) => {
+  g.fillStyle = '#fff';
+  g.beginPath();
+  for (let i = 0; i <= 24; i++) { const a = i / 24 * Math.PI * 2, r = S * (0.22 + Math.random() * 0.12); g.lineTo(S / 2 + Math.cos(a) * r, S / 2 + Math.sin(a) * r); }
+  g.fill();
+  for (let i = 0; i < 26; i++) { const a = rnd(0, 6.28), d = S * rnd(0.25, 0.47), r = rnd(2, 10); g.beginPath(); g.arc(S / 2 + Math.cos(a) * d, S / 2 + Math.sin(a) * d, r, 0, 7); g.fill(); }
+  for (let i = 0; i < 8; i++) { const a = rnd(0, 6.28); g.lineWidth = rnd(3, 7); g.strokeStyle = '#fff'; g.beginPath(); g.moveTo(S / 2 + Math.cos(a) * S * 0.25, S / 2 + Math.sin(a) * S * 0.25); g.lineTo(S / 2 + Math.cos(a) * S * 0.45, S / 2 + Math.sin(a) * S * 0.45); g.stroke(); }
+});
+// ударная волна: тонкое светящееся кольцо
+const ringTexture = () => canvasTex(256, (g, S) => {
+  const gr = g.createRadialGradient(S / 2, S / 2, S * 0.3, S / 2, S / 2, S / 2);
+  gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(0.7, 'rgba(255,255,255,0.9)'); gr.addColorStop(0.82, 'rgba(255,255,255,0.35)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, S, S);
+});
+
+// маленькая крыса (для стаи и добивания)
+const ratMat = new THREE.MeshStandardMaterial({ color: '#7a726a', roughness: 0.9 });
+const ratPink = new THREE.MeshStandardMaterial({ color: '#d89098', roughness: 0.6 });
+export function makeRat() {
+  const r = new THREE.Group();
+  const b = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 8), ratMat); b.scale.set(0.8, 0.7, 1.5); b.position.y = 0.04; r.add(b);
+  const h = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.07, 8), ratMat); h.rotation.x = Math.PI / 2; h.position.set(0, 0.045, 0.09); r.add(h);
+  for (const sx of [-1, 1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(0.014, 6, 4), ratPink); e.position.set(sx * 0.02, 0.07, 0.07); r.add(e); }
+  const t = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.002, 0.12, 4), ratPink); t.rotation.x = Math.PI / 2 - 0.3; t.position.set(0, 0.03, -0.12); r.add(t);
+  r.traverse(o => { if (o.isMesh) o.castShadow = true; });
+  return r;
+}
 export class FX {
   constructor(scene) {
     this.scene = scene;
     // ---- капли крови ----
     this.NB = 900;
-    this.blood = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.014, 1), new THREE.MeshStandardMaterial({ color: '#8a0000', roughness: 0.25, metalness: 0.1, emissive: '#250000' }), this.NB);
+    this.blood = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.014, 1), new THREE.MeshStandardMaterial({ color: '#b00000', roughness: 0.2, metalness: 0.1, emissive: '#400000' }), this.NB);
     this.blood.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.blood.frustumCulled = false;
     scene.add(this.blood);
@@ -19,8 +61,8 @@ export class FX {
     this.bi = 0;
     // ---- лужи ----
     this.ND = 260;
-    const dg = new THREE.CircleGeometry(1, 12); dg.rotateX(-Math.PI / 2);
-    this.decals = new THREE.InstancedMesh(dg, new THREE.MeshStandardMaterial({ color: '#4d0000', roughness: 0.15, metalness: 0.2, transparent: true, opacity: 0.92, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }), this.ND);
+    const dg = new THREE.PlaneGeometry(2.2, 2.2); dg.rotateX(-Math.PI / 2);
+    this.decals = new THREE.InstancedMesh(dg, new THREE.MeshStandardMaterial({ color: '#5a0000', map: splatTexture(), roughness: 0.12, metalness: 0.25, transparent: true, alphaTest: 0.25, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }), this.ND);
     this.decals.frustumCulled = false; this.decals.receiveShadow = true;
     this.decals.count = 0; this.di = 0; this.dsz = [];
     scene.add(this.decals);
@@ -36,7 +78,7 @@ export class FX {
     this.gi = 0;
     // ---- пыль / дым ----
     this.NS = 160;
-    this.smokeTex = glowTexture('255,255,255');
+    this.smokeTex = smokeTexture();
     this.smoke = [];
     for (let i = 0; i < this.NS; i++) {
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.smokeTex, transparent: true, depthWrite: false, color: '#776', opacity: 0 }));
@@ -61,7 +103,27 @@ export class FX {
     this.tongues = [];
     // ---- ошмётки ----
     this.gibs = [];
-    this.light = new THREE.PointLight('#88aaff', 0, 6, 2); scene.add(this.light);
+    // ---- искры-штрихи (растянуты по скорости) ----
+    this.NT = 700;
+    this.stGeo = new THREE.BufferGeometry();
+    this.stPos = new Float32Array(this.NT * 6); this.stCol = new Float32Array(this.NT * 6);
+    this.stGeo.setAttribute('position', new THREE.BufferAttribute(this.stPos, 3));
+    this.stGeo.setAttribute('color', new THREE.BufferAttribute(this.stCol, 3));
+    this.streaks = new THREE.LineSegments(this.stGeo, new THREE.LineBasicMaterial({ vertexColors: true, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
+    this.streaks.frustumCulled = false; scene.add(this.streaks);
+    this.sp = []; for (let i = 0; i < this.NT; i++) this.sp.push({ life: 0, max: 1, p: new THREE.Vector3(), v: new THREE.Vector3(), c: new THREE.Color(), g: 0, len: 0.04 });
+    this.spi = 0;
+    // ---- ударные волны ----
+    this.ringTex = ringTexture();
+    this.shocks = [];
+    for (let i = 0; i < 10; i++) {
+      const s2 = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.ringTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+      s2.visible = false; scene.add(s2); this.shocks.push({ s: s2, life: 0, max: 0.3, size: 1 });
+    }
+    this.shi = 0;
+    // ---- шлейфы ударов ----
+    this.trails = new Map();
+    this.light = new THREE.PointLight('#88aaff', 0, 7, 1.6); scene.add(this.light);
     this.lightT = 0;
   }
 
@@ -80,6 +142,7 @@ export class FX {
 
   // кровь: точка, направление, количество, сила
   bleed(pos, dir, n = 20, speed = 3, spread = 0.7) {
+    this.mist(pos, Math.min(8, 2 + Math.floor(n / 10)), '#5a0000', 0.35 + n * 0.006);
     for (let i = 0; i < n; i++) {
       const b = this.bp[this.bi]; this.bi = (this.bi + 1) % this.NB;
       b.life = 3; b.p.copy(pos).add(_p.set(rnd(-0.05, 0.05), rnd(-0.05, 0.05), rnd(-0.05, 0.05)));
@@ -97,12 +160,64 @@ export class FX {
     const i = this.di; this.di = (this.di + 1) % this.ND;
     this.decals.count = Math.max(this.decals.count, i + 1);
     _q.setFromAxisAngle(_p.set(0, 1, 0), rnd(0, 6));
-    _m.compose(_s.set(x, 0.006 + i * 0.00001, z), _q, new THREE.Vector3(size * rnd(0.8, 1.3), 1, size));
+    _m.compose(_s.set(x, 0.006 + i * 0.00001, z), _q, new THREE.Vector3(size * rnd(0.8, 1.2), 1, size));
     this.decals.setMatrixAt(i, _m);
     this.decals.instanceMatrix.needsUpdate = true;
   }
-  spark(pos, color, n = 12, speed = 4, life = 0.4, grav = 4) {
+  streak(pos, color, n = 12, speed = 6, life = 0.35, grav = 6, len = 0.05) {
     const c = new THREE.Color(color);
+    for (let i = 0; i < n; i++) {
+      const q = this.sp[this.spi]; this.spi = (this.spi + 1) % this.NT;
+      q.life = q.max = life * rnd(0.5, 1.2); q.p.copy(pos);
+      q.v.set(rnd(-1, 1), rnd(-0.4, 1.1), rnd(-0.6, 0.6)).normalize().multiplyScalar(speed * rnd(0.35, 1));
+      q.c.copy(c); q.g = grav; q.len = len;
+    }
+  }
+  pulse(pos, color, power = 20) {   // вспышка света, освещающая бойцов
+    this.light.position.copy(pos).add(_p.set(0, 0, 0.4)); this.light.color.set(color); this.light.intensity = power; this.lightT = 0.12; this.lightP = power;
+  }
+  shock(pos, size = 1, color = '#ffffff', life = 0.28) {
+    const k = this.shocks[this.shi]; this.shi = (this.shi + 1) % this.shocks.length;
+    k.s.visible = true; k.s.position.copy(pos); k.life = k.max = life; k.size = size; k.s.material.color.set(color);
+  }
+  mist(pos, n = 5, color = '#6a0000', size = 0.5) {
+    for (let i = 0; i < n; i++) {
+      const d = this.smoke[this.si]; this.si = (this.si + 1) % this.NS;
+      d.s.visible = true; d.s.position.copy(pos).add(_p.set(rnd(-0.08, 0.08), rnd(-0.08, 0.08), rnd(-0.05, 0.05)));
+      d.s.material.color.set(color); d.s.material.rotation = rnd(0, 6); d.life = d.max = rnd(0.35, 0.7);
+      d.v.set(rnd(-0.8, 0.8), rnd(-0.2, 0.6), rnd(-0.4, 0.4)); d.grow = size; d.peak = 0.8;
+    }
+  }
+  // шлейф: a — конец конечности, b — точка ближе к суставу
+  trail(key, a, b, color, active) {
+    let tr = this.trails.get(key);
+    if (!tr) {
+      const N = 14, geo = new THREE.BufferGeometry();
+      const pos = new Float32Array(N * 2 * 3), col = new Float32Array(N * 2 * 3), idx = [];
+      for (let i = 0; i < N - 1; i++) { const o = i * 2; idx.push(o, o + 1, o + 2, o + 1, o + 3, o + 2); }
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.BufferAttribute(col, 3)); geo.setIndex(idx);
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+      m.frustumCulled = false; this.scene.add(m);
+      tr = { m, N, s: [], c: new THREE.Color() }; this.trails.set(key, tr);
+    }
+    tr.c.set(color);
+    const tn = performance.now();
+    tr.s.unshift({ a: a.clone(), b: b.clone(), k: active ? 1 : 0, t: tn });
+    while (tr.s.length > tr.N || (tr.s.length > 1 && tn - tr.s[tr.s.length - 1].t > 130)) tr.s.pop();
+    const pa = tr.m.geometry.attributes.position, ca = tr.m.geometry.attributes.color;
+    for (let i = 0; i < tr.N; i++) {
+      const smp = tr.s[Math.min(i, tr.s.length - 1)];
+      const f = smp.k * Math.pow(1 - i / tr.N, 1.6);
+      pa.setXYZ(i * 2, smp.a.x, smp.a.y, smp.a.z); pa.setXYZ(i * 2 + 1, smp.b.x, smp.b.y, smp.b.z);
+      ca.setXYZ(i * 2, tr.c.r * f * 0.9, tr.c.g * f * 0.9, tr.c.b * f * 0.9); ca.setXYZ(i * 2 + 1, tr.c.r * f * 0.15, tr.c.g * f * 0.15, tr.c.b * f * 0.15);
+    }
+    pa.needsUpdate = true; ca.needsUpdate = true;
+  }
+  removeTrail(key) { const tr = this.trails.get(key); if (tr) { this.scene.remove(tr.m); this.trails.delete(key); } }
+  spark(pos, color, n = 12, speed = 4, life = 0.4, grav = 4) {
+    this.streak(pos, color, Math.ceil(n * 0.8), speed * 1.5, life * 0.9, grav * 1.5, 0.045);
+    const c = new THREE.Color(color);
+    n = Math.ceil(n * 0.5);
     for (let i = 0; i < n; i++) {
       const g = this.gp[this.gi]; this.gi = (this.gi + 1) % this.NG;
       g.life = g.max = life * rnd(0.6, 1.2); g.p.copy(pos);
@@ -120,7 +235,7 @@ export class FX {
       d.s.visible = true; d.s.position.copy(pos).add(_p.set(rnd(-0.2, 0.2), rnd(0, 0.1), rnd(-0.2, 0.2)));
       d.s.material.color.set(color); d.life = d.max = rnd(0.6, 1.1);
       d.v.set(rnd(-1, 1) * speed, rnd(0.1, 0.6) * speed, rnd(-0.5, 0.5) * speed);
-      d.grow = size; d.s.scale.setScalar(size * 0.4);
+      d.grow = size; d.peak = 0.45; d.s.material.rotation = rnd(0, 6); d.s.scale.setScalar(size * 0.4);
     }
   }
   flash(pos, size = 1, color = '#ffffff') {
@@ -142,13 +257,24 @@ export class FX {
       if (i > 0 && i < segs) p.add(_p.set(rnd(-1, 1) * width, rnd(-1, 1) * width, rnd(-1, 1) * width * 0.5));
       pts.push(p);
     }
+    // ветки молнии
+    if (segs >= 8) for (let k = 0; k < 2; k++) {
+      const i0 = 2 + Math.floor(Math.random() * (segs - 4)), p0 = pts[i0];
+      const dir = to.clone().sub(from).normalize();
+      const end = p0.clone().addScaledVector(dir, from.distanceTo(to) * rnd(0.15, 0.3)).add(_p.set(rnd(-1, 1), rnd(-0.5, 0.5), rnd(-0.3, 0.3)).multiplyScalar(width * 2));
+      if (this.bolts.length < 60) this.lightning(p0, end, color, life * 0.8, 4, width * 0.5);
+    }
     const geo = new THREE.BufferGeometry().setFromPoints(pts);
     const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+    for (const off of [0.012, -0.012]) {   // толщина: ещё две линии рядом
+      const g2 = new THREE.BufferGeometry().setFromPoints(pts.map(p => p.clone().add(_p.set(off, off * 0.6, 0))));
+      line.add(new THREE.Line(g2, line.material));
+    }
     // толстая светящаяся оболочка из частиц
     for (const p of pts) this.glowAt(p, color, life * 1.2);
     this.scene.add(line);
     this.bolts.push({ line, life, max: life });
-    this.light.position.copy(to); this.light.color.set(color); this.light.intensity = 6; this.lightT = 0.15;
+    this.light.position.copy(to); this.light.color.set(color); this.light.intensity = 8; this.lightT = 0.12; this.lightP = 8;
   }
   tongue(from, dirX, len, dur = 0.5, color = '#ff5a8a', thick = 0.05) {
     const m = new THREE.Mesh(new THREE.CylinderGeometry(thick, thick * 0.8, 1, 10), new THREE.MeshStandardMaterial({ color, roughness: 0.35, emissive: '#400010' }));
@@ -200,10 +326,16 @@ export class FX {
       o.g.position.lerp(_p.set(wx, wy, 0), o.init ? 0.5 : 1); o.init = true;
       o.f = p.f;
       this.animProj(o, t);
+      const tc = { bolt: '#7ab0ff', scream: '#5aff7a', spit: '#8aff2a', ball: '#ffffff', laser: '#ff2020', hat: '#ff5050', cheese: '#ffcc33', rats: null, receipt: '#ffffff' }[p.k];
+      const hh = p.k === 'scream' ? 0.35 : 0.12;
+      if (tc) this.trail('pj' + p.id, _p.copy(o.g.position).add(_s.set(0, hh, 0)).clone(), o.g.position.clone().sub(_s.set(0, hh, 0)), tc, true);
     }
     for (const [id, o] of this.projMeshes) if (!seen.has(id)) {
       this.scene.remove(o.g);
       if (o.k === 'ball') this.dust(o.g.position, 3);
+      this.shock(o.g.position, o.k === 'scream' ? 1.6 : 1.0, { bolt: '#9ad0ff', scream: '#7dff9a', spit: '#9aff4a', ball: '#ffffff', laser: '#ff3030', hat: '#ff6060', cheese: '#ffd050', rats: '#a08a70', receipt: '#ffffff' }[o.k], 0.3);
+      this.streak(o.g.position, { bolt: '#bfe0ff', scream: '#9affb0', spit: '#9aff4a', ball: '#ffffff', laser: '#ff6060', hat: '#ff9090', cheese: '#ffe080', rats: '#c0a080', receipt: '#ffffff' }[o.k], 14, 5, 0.3, 4, 0.05);
+      this.removeTrail('pj' + id);
       this.projMeshes.delete(id);
     }
   }
@@ -225,6 +357,33 @@ export class FX {
       const m = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 10), new THREE.MeshStandardMaterial({ color: '#8aff2a', emissive: '#3a8a00', roughness: 0.1, transparent: true, opacity: 0.9 }));
       m.scale.set(1.3, 1, 1); g.add(m); o.m = m;
       o.light = new THREE.PointLight('#8aff2a', 4, 3, 2); g.add(o.light);
+    } else if (k === 'receipt') {
+      const c = document.createElement('canvas'); c.width = 64; c.height = 128;
+      const g2 = c.getContext('2d'); g2.fillStyle = '#fbfbf4'; g2.fillRect(0, 0, 64, 128);
+      g2.fillStyle = '#333'; for (let i = 0; i < 12; i++) g2.fillRect(6, 8 + i * 9, 20 + Math.random() * 32, 3);
+      g2.fillRect(6, 112, 52, 2); for (let i = 0; i < 18; i++) g2.fillRect(8 + i * 2.6, 116, Math.random() < 0.5 ? 1 : 2, 8);
+      const tx = new THREE.CanvasTexture(c); tx.colorSpace = THREE.SRGBColorSpace;
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.2, 1, 4), new THREE.MeshStandardMaterial({ map: tx, side: THREE.DoubleSide, roughness: 0.8, emissive: '#222' }));
+      const pa = m.geometry.attributes.position; for (let i = 0; i < pa.count; i++) pa.setZ(i, Math.sin(pa.getY(i) * 20) * 0.012);
+      m.castShadow = true; g.add(m); o.m = m;
+    } else if (k === 'cheese') {
+      const geo = new THREE.CylinderGeometry(0.14, 0.14, 0.09, 3, 1, false, 0, Math.PI / 3);
+      const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: '#ffcc33', roughness: 0.5, emissive: '#332200' }));
+      m.castShadow = true; g.add(m); o.m = m;
+    } else if (k === 'rats') {
+      o.rats = [];
+      for (let i = 0; i < 6; i++) { const r = makeRat(); r.position.set(rnd(-0.3, 0.3), 0, rnd(-0.25, 0.25)); g.add(r); o.rats.push(r); }
+    } else if (k === 'laser') {
+      const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1.4, 8), new THREE.MeshBasicMaterial({ color: '#ff2a2a', blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
+      beam.rotation.z = Math.PI / 2; g.add(beam);
+      const core = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 1.4, 6), new THREE.MeshBasicMaterial({ color: '#ffffff' })); core.rotation.z = Math.PI / 2; g.add(core);
+      const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture('255,60,60'), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true })); glow.scale.set(1.8, 0.35, 1); g.add(glow);
+      o.light = new THREE.PointLight('#ff2020', 10, 4, 2); g.add(o.light);
+    } else if (k === 'hat') {
+      const hm = new THREE.MeshStandardMaterial({ color: '#c81818', roughness: 0.8 });
+      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.25, 0.012, 32), hm); g.add(brim);
+      const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.115, 0.1, 24), hm); crown.position.y = 0.055; g.add(crown);
+      brim.castShadow = crown.castShadow = true; o.m = g;
     } else if (k === 'ball') {
       const m = new THREE.Mesh(new THREE.SphereGeometry(0.17, 20, 14), new THREE.MeshStandardMaterial({ map: ballTexture(), roughness: 0.45 }));
       m.castShadow = true; g.add(m); o.m = m;
@@ -246,6 +405,18 @@ export class FX {
       if (Math.random() < 0.5) { const b = this.bp[this.bi]; this.bi = (this.bi + 1) % this.NB; b.life = 1.2; b.p.copy(o.g.position); b.v.set(0, -0.5, 0); b.s = 0.8; b.acid = true; }
     } else if (o.k === 'ball') {
       o.m.rotation.z -= 0.35 * o.f;
+    } else if (o.k === 'receipt') {
+      o.m.rotation.z += 0.45 * o.f; o.m.rotation.x = Math.sin(t * 17 + o.g.id) * 0.8;
+    } else if (o.k === 'cheese') {
+      o.m.rotation.x += 0.3; o.m.rotation.z += 0.2;
+    } else if (o.k === 'rats') {
+      o.g.position.y = 0;
+      o.rats.forEach((r, i) => { r.rotation.y = o.f > 0 ? Math.PI / 2 : -Math.PI / 2; r.position.y = Math.abs(Math.sin(t * 22 + i)) * 0.03; });
+      if (Math.random() < 0.3) this.dust(o.g.position, 1, '#6a5a50', 0.3, 0.5);
+    } else if (o.k === 'hat') {
+      o.g.rotation.y += 0.6; o.g.rotation.z = 0.25 * o.f;
+    } else if (o.k === 'laser') {
+      if (Math.random() < 0.6) this.glowAt(o.g.position.clone().add(_p.set(-o.f * rnd(0, 0.7), rnd(-0.02, 0.02), 0)), '#ff3030', 0.2);
     }
   }
 
@@ -286,6 +457,27 @@ export class FX {
       } else { this.gCol[i * 3] = this.gCol[i * 3 + 1] = this.gCol[i * 3 + 2] = 0; this.gPos[i * 3 + 1] = -50; }
     }
     this.glowGeo.attributes.position.needsUpdate = true; this.glowGeo.attributes.color.needsUpdate = true;
+    // штрихи
+    for (let i = 0; i < this.NT; i++) {
+      const q = this.sp[i], o = i * 6;
+      if (q.life > 0) {
+        q.life -= dt; q.v.y -= q.g * dt; q.v.multiplyScalar(Math.max(0, 1 - 1.5 * dt)); q.p.addScaledVector(q.v, dt);
+        const k = Math.max(0, q.life / q.max);
+        const L = q.len * Math.min(3, q.v.length());
+        _s.copy(q.v).normalize().multiplyScalar(L);
+        this.stPos[o] = q.p.x; this.stPos[o + 1] = q.p.y; this.stPos[o + 2] = q.p.z;
+        this.stPos[o + 3] = q.p.x - _s.x; this.stPos[o + 4] = q.p.y - _s.y; this.stPos[o + 5] = q.p.z - _s.z;
+        this.stCol[o] = q.c.r * k * 2.4; this.stCol[o + 1] = q.c.g * k * 2.4; this.stCol[o + 2] = q.c.b * k * 2.4;
+        this.stCol[o + 3] = q.c.r * k * 0.2; this.stCol[o + 4] = q.c.g * k * 0.2; this.stCol[o + 5] = q.c.b * k * 0.2;
+      } else if (this.stCol[o] || this.stPos[o + 1] !== -50) { this.stCol.fill(0, o, o + 6); this.stPos[o + 1] = this.stPos[o + 4] = -50; }
+    }
+    this.stGeo.attributes.position.needsUpdate = true; this.stGeo.attributes.color.needsUpdate = true;
+    for (const k of this.shocks) {
+      if (k.life <= 0) { k.s.visible = false; continue; }
+      k.life -= dt; const t = 1 - k.life / k.max;
+      const e = 1 - Math.pow(1 - t, 3);
+      k.s.scale.setScalar(k.size * (0.1 + e * 1.2)); k.s.material.opacity = (1 - t) * 0.85;
+    }
     // дым
     for (const d of this.smoke) {
       if (d.life <= 0) { if (d.s.visible) d.s.visible = false; continue; }
@@ -293,7 +485,7 @@ export class FX {
       d.s.position.addScaledVector(d.v, dt); d.v.multiplyScalar(1 - 1.5 * dt);
       const k = 1 - d.life / d.max;
       d.s.scale.setScalar(d.grow * (0.4 + k * 1.2));
-      d.s.material.opacity = Math.sin(Math.min(1, k * 1.2) * Math.PI) * 0.45;
+      d.s.material.opacity = Math.sin(Math.min(1, k * 1.2) * Math.PI) * (d.peak || 0.45); d.s.material.rotation += dt * 0.5;
     }
     // вспышки
     for (const f of this.flashes) {
@@ -312,7 +504,7 @@ export class FX {
       b.life -= dt; b.line.material.opacity = Math.max(0, b.life / b.max);
       if (b.life <= 0) { this.scene.remove(b.line); b.line.geometry.dispose(); this.bolts.splice(this.bolts.indexOf(b), 1); }
     }
-    if (this.lightT > 0) { this.lightT -= dt; this.light.intensity = Math.max(0, this.lightT / 0.15) * 6; }
+    if (this.lightT > 0) { this.lightT -= dt; this.light.intensity = Math.max(0, this.lightT / 0.12) * (this.lightP || 6); } else this.light.intensity = 0;
     // языки
     for (const tg of [...this.tongues]) {
       tg.t += dt;

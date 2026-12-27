@@ -75,6 +75,10 @@ export function sfx(type, k = 1) {
     case 'burp': tone(Snd.actx.currentTime, 'sawtooth', 110, 70, 0.5, 0.35); break;
     case 'sizzle': noiseHit(t, 'highpass', 5000, 3000, 1.5, 0.35); break;
     case 'fbhit': tone(t, 'sine', 100, 30, 0.4, 1.0); noiseHit(t, 'highpass', 3500, 1200, 0.1, 0.7); break;
+    case 'laser': tone(t, 'square', 2400, 2400, 0.09, 0.25); tone(t + 0.11, 'square', 3000, 3000, 0.08, 0.2); noiseHit(t, 'highpass', 5000, 7000, 0.3, 0.15); break;
+    case 'print': for (let i = 0; i < 6; i++) tone(t + i * 0.04, 'square', 900 + (i % 2) * 300, 900 + (i % 2) * 300, 0.03, 0.08); noiseHit(t, 'bandpass', 3000, 2500, 0.3, 0.25, 2); break;
+    case 'squeak': for (let i = 0; i < 3; i++) tone(t + i * 0.07, 'sine', 2600 + Math.random() * 1200, 3400 + Math.random() * 800, 0.05, 0.12); break;
+    case 'beep': tone(t, 'square', 2800, 2800, 0.18, 0.35); break;
     case 'gong': for (const f of [110, 165, 222, 330]) tone(t, 'sine', f, f * 0.98, 2.2, 0.25); break;
   }
 }
