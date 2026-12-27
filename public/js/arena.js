@@ -1,5 +1,6 @@
 // Арена «Кровавый двор»: каменный двор храма ночью, жаровни, монахи, луна, горы
 import * as THREE from 'three';
+import { Water } from 'three/addons/objects/Water.js';
 
 function canvasTex(w, h, draw, repeat) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -203,9 +204,13 @@ export function buildArena(scene) {
 
   // пол
   const floorTex = canvasTex(1024, 1024, stoneFloor, [6, 3]);
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(60, 30), new THREE.MeshStandardMaterial({ map: floorTex, normalMap: normalFromTex(floorTex, 6, [6, 3]), normalScale: new THREE.Vector2(1.2, 1.2), roughness: 0.45, metalness: 0.15, color: '#bbaaa2' }));
-  floor.rotation.x = -Math.PI / 2; floor.position.z = -6; floor.receiveShadow = true;
-  scene.add(floor);
+  const floorMat = new THREE.MeshStandardMaterial({ map: floorTex, normalMap: normalFromTex(floorTex, 6, [6, 3]), normalScale: new THREE.Vector2(1.2, 1.2), roughness: 0.45, metalness: 0.15, color: '#bbaaa2' });
+  // пол из двух частей: между ними ров с водой
+  const floorZ1 = -3.67, floorZ2 = -6.03;
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(60, 9 - floorZ1), floorMat);
+  floor.rotation.x = -Math.PI / 2; floor.position.z = (9 + floorZ1) / 2; floor.receiveShadow = true; scene.add(floor);
+  const floorB = new THREE.Mesh(new THREE.PlaneGeometry(60, floorZ2 + 21), floorMat);
+  floorB.rotation.x = -Math.PI / 2; floorB.position.z = (floorZ2 - 21) / 2; floorB.receiveShadow = true; scene.add(floorB);
   const em = new THREE.Mesh(new THREE.PlaneGeometry(6.5, 6.5), new THREE.MeshStandardMaterial({ map: canvasTex(1024, 1024, emblem), transparent: true, roughness: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 }));
   em.rotation.x = -Math.PI / 2; em.position.set(0, 0.003, -0.4); em.receiveShadow = true;
   scene.add(em);
@@ -330,29 +335,76 @@ export function buildArena(scene) {
   for (const [x, z, r] of [[-3.5, -4, 0.25], [2.5, -5, -0.2], [7, -3.5, 0.15]]) {
     const cone = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 2.2, 12, 20, 1, true), shaftMat); cone.position.set(x, 6, z); cone.rotation.z = r; scene.add(cone);
   }
-  // ---- ров с текущей водой ----
-  const noiseC = document.createElement('canvas'); noiseC.width = noiseC.height = 256;
-  { const g = noiseC.getContext('2d'); g.fillStyle = '#808080'; g.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 400; i++) { const x = rnd(0, 256), y = rnd(0, 256), r = rnd(4, 22); const gr = g.createRadialGradient(x, y, 0, x, y, r); const l = rnd(60, 200) | 0; gr.addColorStop(0, `rgba(${l},${l},${l},0.5)`); gr.addColorStop(1, `rgba(${l},${l},${l},0)`); g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2); } }
-  const noiseTex = new THREE.CanvasTexture(noiseC);
-  const waterN = normalFromTex(noiseTex, 4, [10, 1]);
-  const water = new THREE.Mesh(new THREE.PlaneGeometry(40, 1.4), new THREE.MeshStandardMaterial({ color: '#0d2a3a', roughness: 0.06, metalness: 0.4, normalMap: waterN, normalScale: new THREE.Vector2(0.8, 0.8), transparent: true, opacity: 0.92 }));
-  water.rotation.x = -Math.PI / 2; water.position.set(0, -0.08, -4.9); scene.add(water);
-  const waterN2 = waterN.clone(); waterN2.repeat.set(7, 1.3); water.material.userData.n2 = waterN2;
+  // ---- ров с текущей водой: настоящие отражения и волны ----
+  const NS = 256, noiseC = document.createElement('canvas'); noiseC.width = noiseC.height = NS;
+  { const g = noiseC.getContext('2d'); g.fillStyle = '#808080'; g.fillRect(0, 0, NS, NS);
+    for (let i = 0; i < 520; i++) {   // бесшовный шум: каждое пятно рисуем с переносом через края
+      const x = rnd(0, NS), y = rnd(0, NS), r = rnd(4, 26), l = rnd(50, 210) | 0;
+      for (const ox of [-NS, 0, NS]) for (const oy of [-NS, 0, NS]) {
+        const gr = g.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
+        gr.addColorStop(0, `rgba(${l},${l},${l},0.45)`); gr.addColorStop(1, `rgba(${l},${l},${l},0)`);
+        g.fillStyle = gr; g.fillRect(x + ox - r, y + oy - r, r * 2, r * 2);
+      }
+    } }
+  const waterNormals = normalFromTex(new THREE.CanvasTexture(noiseC), 5);
+  waterNormals.wrapS = waterNormals.wrapT = THREE.RepeatWrapping;
+  const MOAT_Z = -4.85, MOAT_W = 2.3;
+  const water = new Water(new THREE.PlaneGeometry(40, MOAT_W, 1, 1), {
+    textureWidth: 512, textureHeight: 512, waterNormals,
+    sunDirection: new THREE.Vector3(-0.3, 0.8, 0.5).normalize(), sunColor: 0xffa070,
+    waterColor: 0x0b4656, distortionScale: 4.0, fog: true, alpha: 0.96,
+  });
+  water.rotation.x = -Math.PI / 2; water.position.set(0, -0.12, MOAT_Z);
+  water.material.uniforms.size.value = 1.6;
+  scene.add(water);
+  A.water = water;
+  // берега рва и стенки канала
   const curbMat = new THREE.MeshStandardMaterial({ color: '#3a302c', roughness: 0.8 });
-  for (const z of [-4.15, -5.65]) { const c = new THREE.Mesh(new THREE.BoxGeometry(40, 0.12, 0.18), curbMat); c.position.set(0, 0.02, z); c.receiveShadow = true; scene.add(c); }
-  const pit = new THREE.Mesh(new THREE.PlaneGeometry(40, 1.4), new THREE.MeshBasicMaterial({ color: '#02080c' })); pit.rotation.x = -Math.PI / 2; pit.position.set(0, -0.3, -4.9); scene.add(pit);
-  // водопады из стены
-  const fallC = document.createElement('canvas'); fallC.width = 64; fallC.height = 256;
-  { const g = fallC.getContext('2d'); for (let i = 0; i < 90; i++) { const x = rnd(0, 64), w = rnd(1, 4); g.fillStyle = `rgba(200,230,255,${rnd(0.15, 0.6)})`; g.fillRect(x, rnd(0, 256), w, rnd(40, 160)); } }
-  const fallTex = new THREE.CanvasTexture(fallC); fallTex.wrapS = fallTex.wrapT = THREE.RepeatWrapping;
+  for (const z of [MOAT_Z + MOAT_W / 2 + 0.08, MOAT_Z - MOAT_W / 2 - 0.08]) { const c = new THREE.Mesh(new THREE.BoxGeometry(40, 0.14, 0.2), curbMat); c.position.set(0, 0.03, z); c.receiveShadow = true; c.castShadow = true; scene.add(c); }
+  for (const z of [MOAT_Z + MOAT_W / 2, MOAT_Z - MOAT_W / 2]) { const w = new THREE.Mesh(new THREE.PlaneGeometry(40, 0.6), new THREE.MeshStandardMaterial({ color: '#1a1412', roughness: 0.9 })); w.position.set(0, -0.3, z); w.rotation.y = z > MOAT_Z ? Math.PI : 0; scene.add(w); }
+  // блики на воде: светлячки отражений, плывущие по течению
+  const glintG = new THREE.BufferGeometry(), GN = 140, gp = new Float32Array(GN * 3);
+  for (let i = 0; i < GN; i++) { gp[i * 3] = rnd(-16, 16); gp[i * 3 + 1] = -0.09; gp[i * 3 + 2] = MOAT_Z + rnd(-1.05, 1.05); }
+  glintG.setAttribute('position', new THREE.BufferAttribute(gp, 3));
+  const glints = new THREE.Points(glintG, new THREE.PointsMaterial({ map: glowTexture('255,220,180'), size: 0.07, color: '#ffd0a0', blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0.7 }));
+  scene.add(glints);
+  // ---- водопады: шейдер с бегущими струями и пеной ----
+  const fallMat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+    uniforms: { time: { value: 0 }, noise: { value: new THREE.CanvasTexture(noiseC) } },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; vec3 p = position; p.z += sin(uv.y * 3.14) * 0.25 * (1.0 - uv.y); gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0); }',
+    fragmentShader: `uniform float time; uniform sampler2D noise; varying vec2 vUv;
+      void main(){
+        vec2 uv = vUv;
+        float n1 = texture2D(noise, vec2(uv.x * 1.5, uv.y * 0.6 + time * 1.1)).r;
+        float n2 = texture2D(noise, vec2(uv.x * 3.0 + 0.3, uv.y * 1.2 + time * 1.9)).r;
+        float streak = smoothstep(0.45, 0.75, n1 * 0.6 + n2 * 0.6);
+        float edge = smoothstep(0.0, 0.18, uv.x) * smoothstep(1.0, 0.82, uv.x);
+        float foam = smoothstep(0.25, 0.0, uv.y) * (0.6 + n2 * 0.8);
+        float a = (0.12 + streak * 0.9 + foam * 0.8) * edge * smoothstep(1.0, 0.94, uv.y);
+        vec3 col = mix(vec3(0.25, 0.5, 0.65), vec3(0.85, 0.95, 1.0), streak * 0.7 + foam);
+        a = min(a, 0.85);
+        gl_FragColor = vec4(col * a * 0.75, a);
+      }`,
+  });
+  A.fallMat = fallMat;
   A.falls = [];
+  const sprayTex = glowTexture('220,240,255');
   for (const x of [-3.2, 3.2]) {
-    const f = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 5.2), new THREE.MeshBasicMaterial({ map: fallTex, transparent: true, opacity: 0.75, blending: THREE.AdditiveBlending, depthWrite: false, color: '#7aaacc' }));
-    f.position.set(x, 2.55, -5.3); f.rotation.x = -0.18; scene.add(f);
+    const f = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 5.3, 1, 24), fallMat);
+    f.position.set(x, 2.55, -5.3); f.rotation.x = -0.12; scene.add(f);
     const spout = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.3, 0.6), curbMat); spout.position.set(x, 5.2, -5.7); scene.add(spout);
     const skull = new THREE.Mesh(new THREE.SphereGeometry(0.35, 14, 10), new THREE.MeshStandardMaterial({ color: '#c8bfa8', roughness: 0.7 })); skull.position.set(x, 5.6, -5.65); scene.add(skull);
-    A.falls.push({ x, f });
+    // брызги и пена внизу
+    const spray = [];
+    for (let i = 0; i < 22; i++) {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: i % 2 ? sprayTex : mistTex, color: '#cfe6ff', transparent: true, depthWrite: false, opacity: 0 }));
+      sp.userData = { ph: Math.random(), vx: rnd(-0.6, 0.6), vz: rnd(0.1, 0.6), up: rnd(0.4, 1.3), big: i % 2 === 0 };
+      scene.add(sp); spray.push(sp);
+    }
+    const foam = new THREE.Mesh(new THREE.RingGeometry(0.15, 0.75, 24), new THREE.MeshBasicMaterial({ color: '#9ab8c8', transparent: true, opacity: 0.12, blending: THREE.AdditiveBlending, depthWrite: false }));
+    foam.rotation.x = -Math.PI / 2; foam.position.set(x, -0.08, -5.25); scene.add(foam);
+    A.falls.push({ x, f, spray, foam });
   }
   // ---- огненные столбы из решёток ----
   A.jets = [];
@@ -374,10 +426,21 @@ export function buildArena(scene) {
   A.sky = { next: rnd(4, 9), flash: 0, line: null };
   A.update = (t, dt) => {
     // вода течёт
-    water.material.normalMap.offset.x = t * 0.18; water.material.normalMap.offset.y = Math.sin(t * 0.5) * 0.05;
-    fallTex.offset.y = t * 1.6;
-    for (const fl of A.falls) if (Math.random() < 0.5) {
-      const s = A.mist[(Math.random() * A.mist.length) | 0];
+    water.material.uniforms.time.value = t * 0.55;
+    fallMat.uniforms.time.value = t;
+    for (let i = 0; i < GN; i++) {   // блики плывут по течению и мерцают
+      gp[i * 3] += dt * 0.5; if (gp[i * 3] > 16) gp[i * 3] = -16;
+    }
+    glintG.attributes.position.needsUpdate = true;
+    glints.material.opacity = 0.45 + Math.sin(t * 7) * 0.15;
+    for (const fl of A.falls) {
+      fl.foam.rotation.z = t * 0.6; fl.foam.scale.setScalar(1 + Math.sin(t * 5 + fl.x) * 0.08);
+      for (const sp of fl.spray) {
+        const u = sp.userData, q = (t * (u.big ? 0.6 : 1.4) + u.ph) % 1;
+        sp.position.set(fl.x + u.vx * q, -0.05 + u.up * Math.sin(q * Math.PI) * (u.big ? 0.6 : 1), -5.25 + u.vz * q);
+        const sz = u.big ? 0.6 + q * 1.4 : 0.08 + q * 0.12; sp.scale.set(sz, sz, 1);
+        sp.material.opacity = (1 - q) * (u.big ? 0.18 : 0.6);
+      }
     }
     // огненные столбы
     for (const j of A.jets) {

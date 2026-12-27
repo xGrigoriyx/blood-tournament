@@ -751,14 +751,14 @@ function updateCamera(dt, t) {
   if (!cine && !fin) for (const v of F.values()) v.ov = null;
   if (c) { pos = c.pos; look = c.look; cut = c.cut; kk = 10; }
   else if (fz) { pos = fz.pos; look = fz.look; kk = 3; }
-  else if ($('lobby').style.display !== 'none' && previewRig) {
+  else if ($('lobby').style.display !== 'none' && previewRig && !Q.get('cam')) {
     pos = new THREE.Vector3(1.25, 1.5, 3.0); look = new THREE.Vector3(2.15, 1.2, 0); kk = 4;
   } else if (S && S.fighters.length === 2 && F.size === 2) {
     const [a, b] = S.fighters.map(f => F.get(f.id));
     const mid = clamp((a.x + b.x) / 2, -3.3, 3.3), sep = Math.abs(a.x - b.x);
     const ymax = Math.max(a.y, b.y);
     const dist = clamp(3.4 + sep * 0.62, 4.3, 7.6);
-    pos = new THREE.Vector3(mid, 1.5 + ymax * 0.35, dist); look = new THREE.Vector3(mid, 1.05 + ymax * 0.45, 0);
+    pos = new THREE.Vector3(mid, 1.85 + ymax * 0.35, dist); look = new THREE.Vector3(mid, 1.0 + ymax * 0.45, 0);
     const it = (now() - introCam) / 1800;
     if (phase === 'intro' && it < 1) { const e = ease(it); pos.lerp(new THREE.Vector3(mid + 4, 3.2, 10), 1 - e); }
     if (koCam && now() - koCam.t0 < 1600) {
@@ -767,7 +767,7 @@ function updateCamera(dt, t) {
     }
     if (phase === 'finish') { pos.z -= 0.8; }
   } else {
-    pos = new THREE.Vector3(Math.sin(t * 0.1) * 4, 2.6, 8.5); look = new THREE.Vector3(0, 1.5, -2); kk = 1;
+    pos = Q.get('cam') ? new THREE.Vector3(...Q.get('cam').split(',').map(Number)) : new THREE.Vector3(Math.sin(t * 0.1) * 4, 2.6, 8.5); look = Q.get('look') ? new THREE.Vector3(...Q.get('look').split(',').map(Number)) : new THREE.Vector3(0, 1.5, -2); kk = Q.get('cam') ? 50 : 1;
   }
   if (cut) { camPos.copy(pos); camLook.copy(look); }
   else { const k = 1 - Math.exp(-kk * dt); camPos.lerp(pos, k); camLook.lerp(look, k); }

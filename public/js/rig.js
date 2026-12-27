@@ -309,7 +309,7 @@ export class Rig {
       // соломенная шляпа-конус
       const hat = new THREE.Mesh(new THREE.ConeGeometry(0.36, 0.2, 24, 1, true), stdMat('#d9c27a', { roughness: 0.9, side: THREE.DoubleSide }));
       const g = new THREE.Group(); g.add(hat); hat.position.y = 0.0;
-      this.attach('Head', g, rel(0, 1.86, -0.01));
+      this.attach('Head', g, rel(0, 1.86, -0.01), { shadow: false });
     }
     if (char === 'fang') {   // вампирские клыки
       for (const sx of [-1, 1]) {
@@ -434,9 +434,9 @@ export class Rig {
       const bobM = new THREE.MeshStandardMaterial({ color: look.hairC, roughness: 0.75, side: THREE.DoubleSide });
       const top = new THREE.Mesh(new THREE.SphereGeometry(0.112, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.5), bobM); top.scale.set(1.05, 1.0, 1.1);
       const bob = new THREE.Mesh(new THREE.CylinderGeometry(0.117, 0.13, 0.13, 26, 3, true, Math.PI * 0.3, Math.PI * 1.4), bobM);
-      bob.rotation.y = Math.PI; bob.position.y = -0.065;
+      bob.position.y = -0.065;
       const bg = new THREE.Group(); bg.add(top); bg.add(bob);
-      for (let i = 0; i < 8; i++) { const curl = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), bobM); const a = Math.PI * (0.35 + i / 7 * 1.3) + Math.PI; curl.position.set(Math.sin(a) * 0.125, -0.12, Math.cos(a) * 0.125); bg.add(curl); }
+      for (let i = 0; i < 8; i++) { const curl = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), bobM); const a = Math.PI * (0.35 + i / 7 * 1.3); curl.position.set(Math.sin(a) * 0.125, -0.12, Math.cos(a) * 0.125); bg.add(curl); }
       this.attach('Head', bg, rel(0, 1.735, 0.015));
       // красная широкополая шляпа
       const hm2 = stdMat('#c81818', { roughness: 0.85 });
@@ -444,7 +444,7 @@ export class Rig {
       const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.25, 0.012, 32), hm2); brim.rotation.x = 0.12; hatG.add(brim);
       const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.115, 0.1, 24), hm2); crown.position.y = 0.055; hatG.add(crown);
       const band = new THREE.Mesh(new THREE.CylinderGeometry(0.116, 0.116, 0.02, 24), stdMat('#5a0808')); band.position.y = 0.015; hatG.add(band);
-      this.hatMesh = this.attach('Head', hatG, rel(0, 1.815, 0.02));
+      this.hatMesh = this.attach('Head', hatG, rel(0, 1.815, 0.02), { shadow: false });
       // сканер штрихкодов в правой руке
       const sc = new THREE.Group();
       const body = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.11, 0.06), stdMat('#1a1a1a', { roughness: 0.4 })); sc.add(body);
