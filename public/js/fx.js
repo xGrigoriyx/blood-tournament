@@ -326,15 +326,15 @@ export class FX {
       o.g.position.lerp(_p.set(wx, wy, 0), o.init ? 0.5 : 1); o.init = true;
       o.f = p.f;
       this.animProj(o, t);
-      const tc = { bolt: '#7ab0ff', scream: '#5aff7a', spit: '#8aff2a', ball: '#ffffff', laser: '#ff2020', hat: '#ff5050', cheese: '#ffcc33', rats: null, receipt: '#ffffff' }[p.k];
+      const tc = { bolt: '#7ab0ff', scream: '#5aff7a', spit: '#8aff2a', ball: '#ffffff', laser: '#ff2020', hat: '#ff5050', cheese: '#ffcc33', rats: null, receipt: '#ffffff', poo: '#6a4018', stink: null }[p.k];
       const hh = p.k === 'scream' ? 0.35 : 0.12;
       if (tc) this.trail('pj' + p.id, _p.copy(o.g.position).add(_s.set(0, hh, 0)).clone(), o.g.position.clone().sub(_s.set(0, hh, 0)), tc, true);
     }
     for (const [id, o] of this.projMeshes) if (!seen.has(id)) {
       this.scene.remove(o.g);
       if (o.k === 'ball') this.dust(o.g.position, 3);
-      this.shock(o.g.position, o.k === 'scream' ? 1.6 : 1.0, { bolt: '#9ad0ff', scream: '#7dff9a', spit: '#9aff4a', ball: '#ffffff', laser: '#ff3030', hat: '#ff6060', cheese: '#ffd050', rats: '#a08a70', receipt: '#ffffff' }[o.k], 0.3);
-      this.streak(o.g.position, { bolt: '#bfe0ff', scream: '#9affb0', spit: '#9aff4a', ball: '#ffffff', laser: '#ff6060', hat: '#ff9090', cheese: '#ffe080', rats: '#c0a080', receipt: '#ffffff' }[o.k], 14, 5, 0.3, 4, 0.05);
+      this.shock(o.g.position, o.k === 'scream' ? 1.6 : 1.0, { bolt: '#9ad0ff', scream: '#7dff9a', spit: '#9aff4a', ball: '#ffffff', laser: '#ff3030', hat: '#ff6060', cheese: '#ffd050', rats: '#a08a70', receipt: '#ffffff', poo: '#6a4018', stink: '#8aaa2a' }[o.k], 0.3);
+      this.streak(o.g.position, { bolt: '#bfe0ff', scream: '#9affb0', spit: '#9aff4a', ball: '#ffffff', laser: '#ff6060', hat: '#ff9090', cheese: '#ffe080', rats: '#c0a080', receipt: '#ffffff', poo: '#5a3612', stink: '#9aba3a' }[o.k], 14, 5, 0.3, 4, 0.05);
       this.removeTrail('pj' + id);
       this.projMeshes.delete(id);
     }
@@ -357,6 +357,19 @@ export class FX {
       const m = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 10), new THREE.MeshStandardMaterial({ color: '#8aff2a', emissive: '#3a8a00', roughness: 0.1, transparent: true, opacity: 0.9 }));
       m.scale.set(1.3, 1, 1); g.add(m); o.m = m;
       o.light = new THREE.PointLight('#8aff2a', 4, 3, 2); g.add(o.light);
+    } else if (k === 'poo') {
+      const pm = new THREE.MeshStandardMaterial({ color: '#5a3612', roughness: 0.35, metalness: 0.05 });
+      for (let i = 0; i < 3; i++) { const t2 = new THREE.Mesh(new THREE.TorusGeometry(0.06 - i * 0.017, 0.03 - i * 0.006, 8, 16), pm); t2.rotation.x = Math.PI / 2; t2.position.y = i * 0.035; g.add(t2); }
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.05, 8), pm); tip.position.y = 0.11; g.add(tip);
+      g.traverse(x => { if (x.isMesh) x.castShadow = true; }); o.m = g;
+    } else if (k === 'stink') {
+      o.puffs = [];
+      for (let i = 0; i < 9; i++) {
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.smokeTex, color: i % 2 ? '#7a9a2a' : '#9aaa3a', transparent: true, opacity: 0.55, depthWrite: false }));
+        sp.position.set(rnd(-0.4, 0.4), rnd(-0.6, 0.6), rnd(-0.2, 0.2)); sp.scale.setScalar(rnd(0.7, 1.2)); sp.userData.ph = rnd(0, 6); g.add(sp); o.puffs.push(sp);
+      }
+      o.flies = [];
+      for (let i = 0; i < 6; i++) { const fl = new THREE.Mesh(new THREE.SphereGeometry(0.012, 4, 3), new THREE.MeshBasicMaterial({ color: '#111' })); g.add(fl); o.flies.push(fl); }
     } else if (k === 'receipt') {
       const c = document.createElement('canvas'); c.width = 64; c.height = 128;
       const g2 = c.getContext('2d'); g2.fillStyle = '#fbfbf4'; g2.fillRect(0, 0, 64, 128);
@@ -405,6 +418,11 @@ export class FX {
       if (Math.random() < 0.5) { const b = this.bp[this.bi]; this.bi = (this.bi + 1) % this.NB; b.life = 1.2; b.p.copy(o.g.position); b.v.set(0, -0.5, 0); b.s = 0.8; b.acid = true; }
     } else if (o.k === 'ball') {
       o.m.rotation.z -= 0.35 * o.f;
+    } else if (o.k === 'poo') {
+      o.g.rotation.z += 0.25 * o.f; o.g.rotation.x += 0.1;
+    } else if (o.k === 'stink') {
+      o.puffs.forEach((p, i) => { p.material.rotation += 0.01; const s = 0.9 + Math.sin(t * 2 + p.userData.ph) * 0.15; p.scale.setScalar(s); });
+      o.flies.forEach((fl, i) => { const a = t * 9 + i * 1.7; fl.position.set(Math.cos(a) * 0.5, Math.sin(a * 1.3) * 0.6, Math.sin(a) * 0.3); });
     } else if (o.k === 'receipt') {
       o.m.rotation.z += 0.45 * o.f; o.m.rotation.x = Math.sin(t * 17 + o.g.id) * 0.8;
     } else if (o.k === 'cheese') {

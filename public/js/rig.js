@@ -54,6 +54,7 @@ const LOOKS = {
   hair:   { jaw: 0.96, chin: 1.02, skinK: [1.023, 0.97, 0.879], body: '#2a9a50', pants: '#3a2a18', shoes: '#2a1a10', hairC: '#6a4520', skin: '#f0c8a8', scale: 1.0, belt: '#6a4520' },
   frog:   { body: '#8040b0', pants: '#24142e', shoes: '#1a1a1a', hairC: '#2a1a10', skin: '#d8c0a0', scale: 0.97, belt: '#9be04a' },
   tongue: { eyes: 1.35, jaw: 0.93, chin: 1.04, open: 0.6, skinK: [0.688, 0.726, 0.74], body: '#e8b400', pants: '#262018', shoes: '#3a1a10', hairC: '#3a2410', skin: '#e8c0a0', scale: 1.0, belt: '#c0392b' },
+  poo:    { jaw: 1.08, chin: 1.0, body: '#e0731e', pants: '#3a4636', shoes: '#141414', hairC: '#4a3020', skin: '#d8a088', scale: 1.02, belt: '#e0731e' },
   rat:    { body: '#2e5cc8', pants: '#2a52b0', shoes: '#1a1a1a', hairC: '#d8d4cc', skin: '#d8b0b0', scale: 0.98, belt: '#2e5cc8', animal: 'rat' },
   babka:  { jaw: 1.12, chin: 0.98, glasses: '#e02020', leopard: true, body: '#c81e1e', pants: '#141414', shoes: '#b01818', hairC: '#3a1a16', skin: '#ecc2b0', scale: 0.94, belt: '#c81e1e' },
   ball:   { jaw: 1.24, chin: 0.98, glasses: true, skinK: [0.736, 0.765, 0.679], body: '#f08cb8', pants: '#24263a', shoes: '#f4f4f4', hairC: '#c89858', skin: '#f0c8b0', scale: 1.0, fat: true, belt: '#222' },
@@ -190,7 +191,7 @@ export class Rig {
         pa.needsUpdate = true;
       }
       const src = o.material;
-      const m = src.clone();
+      let m = src.clone();
       const mn = src.name;
       if (frog && /Outfit|Body|Skin/.test(mn)) { m.map = frogTexture(); m.color.set('#ffffff'); m.roughness = 0.55; m.metalness = 0; m.normalMap = null; m.roughnessMap = null; m.metalnessMap = null; }
       else if (look.leopard && mn === 'Wolf3D_Outfit_Top') { m.map = leopardTexture(); m.color.set('#ffffff'); m.roughness = 0.7; }
@@ -212,9 +213,13 @@ export class Rig {
       }
       else if (look.animal === 'rat' && mn === 'Wolf3D_Body') { m.map = furTexture(); m.color.set('#e8c8c8'); }
       else if (mn === 'Wolf3D_Body' && look.skinK) m.color.setRGB(look.skinK[0], look.skinK[1], look.skinK[2]);
-      m.userData.base = m.color.clone();
-      o.material = m;
-      this.mats.push(m);
+      let mm = m;
+      if (/Outfit/.test(mn) && !frog) {   // ткань: мягкий блеск по краям
+        mm = new THREE.MeshPhysicalMaterial({ map: m.map, normalMap: m.normalMap, color: m.color, roughness: Math.max(0.6, m.roughness || 0.8), metalness: 0, sheen: 0.6, sheenRoughness: 0.5, sheenColor: new THREE.Color('#ffffff') });
+      }
+      mm.userData.base = mm.color.clone();
+      o.material = mm; m = mm;
+      this.mats.push(o.material);
     });
     this.bodyMat = new THREE.MeshStandardMaterial({ color: look.body, roughness: 0.6 });   // для ошмётков и голов
     // полный боец: шире туловище
@@ -379,6 +384,21 @@ export class Rig {
       const br = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.005, 0.005), gm); gl.add(br);
       this.attach('Head', gl, rel(0, 1.728, 0.134));
     }
+    if (char === 'poo') {
+      // кепка
+      const cm = stdMat('#e8781e', { roughness: 0.8 });
+      const cap = new THREE.Group();
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(0.106, 22, 12, 0, Math.PI * 2, 0, Math.PI * 0.5), cm); dome.scale.set(1.03, 1.0, 1.1); cap.add(dome);
+      const visor = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.01, 24, 1, false, -Math.PI / 2, Math.PI), cm); visor.scale.set(0.85, 1, 0.75); visor.position.set(0, 0.002, 0.095); visor.rotation.x = 0.15; cap.add(visor);
+      const logo = new THREE.Mesh(new THREE.CircleGeometry(0.025, 16), stdMat('#5a3a1a')); logo.position.set(0, 0.05, 0.11); logo.rotation.x = -0.4; cap.add(logo);
+      this.attach('Head', cap, rel(0, 1.738, 0.022));
+      // насадка шланга в руке и сам шланг
+      const noz = new THREE.Group();
+      const n1 = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.02, 0.12, 10), stdMat('#8a8a8a', { metalness: 0.8, roughness: 0.3 })); n1.rotation.x = Math.PI / 2; n1.position.z = 0.07; noz.add(n1);
+      this.nozzle = this.attach('RightHand', noz, [-0.06, 0, 0.02]);
+      this.hoseMat = stdMat('#2f4a2a', { roughness: 0.6 });
+      this.hose = new THREE.Mesh(new THREE.BufferGeometry(), this.hoseMat); this.hose.castShadow = true; this.scene.add(this.hose);
+    }
     if (char === 'rat') {
       const fur = new THREE.MeshStandardMaterial({ map: furTexture(), roughness: 0.9 });
       const pink = stdMat('#e8a0a8', { roughness: 0.6 });
@@ -534,6 +554,17 @@ export class Rig {
   }
 
   updateExtras() {
+    if (this.hose) {
+      const hip = this.bones.Hips.getWorldPosition(new THREE.Vector3());
+      const hand = this.bones.RightHand.getWorldPosition(new THREE.Vector3());
+      const back = new THREE.Vector3(0, 0, -0.2).applyQuaternion(this.root.quaternion);
+      const a = hip.clone().add(back).add(new THREE.Vector3(0, -0.05, 0));
+      const mid = a.clone().lerp(hand, 0.5).add(new THREE.Vector3(0, -0.35, 0));
+      const curve = new THREE.CatmullRomCurve3([a, a.clone().lerp(mid, 0.5).add(new THREE.Vector3(0, -0.15, 0)), mid, hand]);
+      this.hose.geometry.dispose();
+      this.hose.geometry = new THREE.TubeGeometry(curve, 16, 0.022, 6, false);
+      this.hose.visible = this.root.visible;
+    }
     for (const e of this.extras) {
       e.b.getWorldQuaternion(_q);
       _q.multiply(_q2.copy(e.rq).invert());   // поворот кости относительно покоя
@@ -563,6 +594,7 @@ export class Rig {
 
   dispose() {
     this.scene.remove(this.root);
+    if (this.hose) this.scene.remove(this.hose);
     for (const e of this.extras) this.scene.remove(e.mesh);
   }
 }

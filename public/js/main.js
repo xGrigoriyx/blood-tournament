@@ -6,6 +6,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { loadBase, Rig, LOOKS, ballTexture } from './rig.js';
 import { POSE, P, seqPose, mirror, approach, clonePose, walkPose, KEYS } from './poses.js';
 import { buildArena } from './arena.js';
@@ -32,9 +33,20 @@ $('view').appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(36, innerWidth / innerHeight, 0.05, 400);
 camera.position.set(0, 2.5, 10);
-const composer = new EffectComposer(renderer);
+// сглаживание MSAA в цепочке постобработки
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(innerWidth, innerHeight, { samples: 4, type: THREE.HalfFloatType }));
 composer.addPass(new RenderPass(scene, camera));
-const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.9, 0.5, 0.72);
+// мягкие контактные тени (ambient occlusion)
+let gtao = null;
+try {
+  gtao = new GTAOPass(scene, camera, innerWidth, innerHeight);
+  gtao.output = GTAOPass.OUTPUT.Default;
+  gtao.blendIntensity = 0.85;
+  gtao.updateGtaoMaterial({ radius: 0.35, distanceExponent: 1.5, thickness: 1.2, scale: 1.0, samples: 12 });
+  gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
+  if (new URLSearchParams(location.search).get('ao')) composer.addPass(gtao);
+} catch (e) { gtao = null; }
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.55, 0.45, 1.0);
 composer.addPass(bloom);
 // экранные эффекты: хроматическая аберрация, обесцвечивание при нокауте, красный тон, зерно
 const post = new ShaderPass({
@@ -53,6 +65,12 @@ const post = new ShaderPass({
       float g = dot(c, vec3(0.299, 0.587, 0.114));
       c = mix(c, vec3(g), desat);
       c = mix(c, c * tint * 1.6, tintK);
+      // цветокоррекция: контраст, холодные тени и тёплые света
+      float lum = dot(c, vec3(0.299, 0.587, 0.114));
+      c = mix(c, c * vec3(0.86, 0.95, 1.12), (1.0 - smoothstep(0.0, 0.35, lum)) * 0.35);
+      c = mix(c, c * vec3(1.1, 0.98, 0.86), smoothstep(0.45, 1.0, lum) * 0.3);
+      c = (c - 0.5) * 1.08 + 0.5;
+      c *= 1.0 - smoothstep(0.45, 0.95, r) * 0.35;
       c += (rnd(vUv) - 0.5) * 0.025;
       gl_FragColor = vec4(c, 1.0);
     }`,
@@ -66,6 +84,8 @@ function resize() {
 }
 addEventListener('resize', resize); resize();
 const arena = buildArena(scene);
+arena.onThunder = () => setTimeout(() => sfx('thunder'), 300);
+arena.onJet = (j) => { if (Math.abs(j.x - camLook.x) < 9) sfx('whooshBig'); };
 { const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; scene.environmentIntensity = 0.1; }
 const fx = new FX(scene);
 const fill = new THREE.PointLight('#ffe6d2', 3, 14, 1.2); scene.add(fill);   // мягкий свет от камеры на лица
@@ -276,7 +296,7 @@ socket.on('hit', h => {
   if (plain) {
     fx.flash(pos, h.heavy ? 0.45 : 0.3, '#ffe8d0');
   } else {
-    const col = { bolt: '#9ad0ff', scream: '#7dff9a', spit: '#9aff4a', ball: '#ffffff', laser: '#ff3030', hat: '#ff6060', receipt: '#ffffff', cheese: '#ffd050', rats: '#c0a080', tongue: '#ff6a9a', whip: '#ff6a9a', bite: '#ff3030', claw: '#ff4020', whirl: '#7a5030', leap: '#9be04a', slide: '#ffffff', throw: '#ffb060', fb: '#ff2010' }[h.kind] || '#ffc080';
+    const col = { bolt: '#9ad0ff', scream: '#7dff9a', spit: '#9aff4a', ball: '#ffffff', laser: '#ff3030', hat: '#ff6060', receipt: '#ffffff', cheese: '#ffd050', rats: '#c0a080', tongue: '#ff6a9a', whip: '#ff6a9a', bite: '#ff3030', claw: '#ff4020', whirl: '#7a5030', leap: '#9be04a', slide: '#ffffff', throw: '#ffb060', fb: '#ff2010', poo: '#8a5a2a', stink: '#9aba3a' }[h.kind] || '#ffc080';
     fx.flash(pos, 1.0, col);
     fx.shock(pos, 1.4, col, 0.35); fx.shock(pos, 0.7, '#ffffff', 0.2);
     fx.pulse(pos, col, 45);
@@ -322,7 +342,7 @@ socket.on('special', d => {
     fx.pulse(c, col, 30);
     for (let i = 0; i < 14; i++) fx.glowAt(new THREE.Vector3(v.x + rnd(-0.35, 0.35), rnd(0, 1.8), rnd(-0.2, 0.2)), col, 0.6, new THREE.Vector3(0, rnd(1, 2.5), 0));
   }
-  const map = { bolt: 'bolt', scream: 'scream', spit: 'spit', ball: 'ball', bite: 'bite', teleport: 'teleport', claw: 'whooshBig', whirl: 'whooshBig', leap: 'whooshBig', whip: 'tongue', slide: 'dash', tongue: 'tongue', laser: 'laser', hat: 'whooshBig', cheese: 'whoosh', rats: 'squeak', receipts: 'print' };
+  const map = { bolt: 'bolt', scream: 'scream', spit: 'spit', ball: 'ball', bite: 'bite', teleport: 'teleport', claw: 'whooshBig', whirl: 'whooshBig', leap: 'whooshBig', whip: 'tongue', slide: 'dash', tongue: 'tongue', laser: 'laser', hat: 'whooshBig', cheese: 'whoosh', rats: 'squeak', receipts: 'print', hose: 'fart', stink: 'fart' };
   setTimeout(() => sfx(map[d.kind] || 'whoosh'), ['bolt', 'ball', 'laser', 'hat', 'cheese', 'rats', 'receipts'].includes(d.kind) ? 200 : 30);
   if (d.kind === 'bolt') {
     const t0 = now();
@@ -431,7 +451,7 @@ function cineFrame(t) {
 }
 
 // ================= Добивания =================
-let bigBall = null, acid = null, scanBar = null, ratSwarm = null;
+let bigBall = null, acid = null, scanBar = null, ratSwarm = null, pooPile = null;
 function once(key, fn) { if (!fin.done.has(key)) { fin.done.add(key); fn(); } }
 function fatalityFrame(t, dt) {
   if (!fin || !S) return null;
@@ -444,7 +464,7 @@ function fatalityFrame(t, dt) {
   let ap = null, vp = dizzy(), vk = 6, vdx = 0, vdy = 0, sq = null, hide = false;
   const vpos = () => bodyPoint(V);
   const K = fin.kind;
-  const bannerAt = { cheese: 2700, laser: 2500, bolt: 2400, bite: 900, scream: 1900, tongue: 1700, spit: 2500, ball: 1400, sky: 3100 }[K] || 2000;
+  const bannerAt = { hose: 2700, cheese: 2700, laser: 2500, bolt: 2400, bite: 900, scream: 1900, tongue: 1700, spit: 2500, ball: 1400, sky: 3100 }[K] || 2000;
   if (el > bannerAt) once('banner', () => { showBanner('ДОБИВАНИЕ', '', true); say('Добивание!'); });
   if (el > bannerAt + 2000) once('winner', () => showBanner(`${fin.name} ПОБЕДИЛ`, 'ДОБИВАНИЕ', false));
 
@@ -470,6 +490,32 @@ function fatalityFrame(t, dt) {
       if (Math.random() < 0.5) fx.dust(new THREE.Vector3(V.x + rnd(-0.3, 0.3), rnd(0, 1.5 * (1 - k)), 0), 1, '#444', 0.7, 0.6);
       hide = k >= 1;
     }
+  } else if (K === 'hose') {
+    ap = el < 2300 ? seqPose('hose', 400, {}) : POSE.victory2;
+    if (el > 200 && el < 2300 && (!fin.np || now() - fin.np > 70)) {
+      fin.np = now();
+      const from = A.rig.nozzle ? A.rig.nozzle.position.clone().add(new THREE.Vector3(dirx * 0.15, 0, 0)) : A.rig.headWorld();
+      const blob = new THREE.Group(); const pm = new THREE.MeshStandardMaterial({ color: '#5a3612', roughness: 0.35 });
+      for (let i = 0; i < 2; i++) { const t2 = new THREE.Mesh(new THREE.TorusGeometry(0.05 - i * 0.015, 0.025, 6, 12), pm); t2.rotation.x = Math.PI / 2; t2.position.y = i * 0.03; blob.add(t2); }
+      const gb = fx.addGib(blob, from, 1, new THREE.Vector3(dirx * rnd(3, 4.5), rnd(1.5, 3.5), rnd(-0.3, 0.3)));
+      gb.trail = false; gb.life = 1.6;
+      if (Math.random() < 0.4) { sfx('fart', 0.8); play('hit', 0.7 + Math.random() * 0.5, 0.7); }
+    }
+    if (el > 500 && el < 2500) {
+      if (!pooPile) { pooPile = new THREE.Group(); scene.add(pooPile); }
+      const k = clamp((el - 500) / 1900, 0, 1);
+      while (pooPile.children.length < Math.floor(k * 40)) {
+        const i = pooPile.children.length, h = (i / 40) * 1.9;
+        const s = new THREE.Mesh(new THREE.SphereGeometry(rnd(0.12, 0.22) * (1 - h / 2.6), 10, 8), new THREE.MeshStandardMaterial({ color: i % 3 ? '#5a3612' : '#6a4420', roughness: 0.35 }));
+        const a = rnd(0, 6.28), rr = (1 - h / 2.1) * 0.38;
+        s.position.set(Math.cos(a) * rr, h, Math.sin(a) * rr); s.castShadow = true; pooPile.add(s);
+      }
+      pooPile.position.set(V.x, 0, 0);
+      vp = dizzy(); vp.hL = [0.3, 1.8, 0.1]; vp.hR = [-0.3, 1.8, 0.1]; vk = 10;
+      if (Math.random() < 0.15) sfx('splat');
+    }
+    if (el > 2400) { hide = true; once('flies', () => { sfx('fart', 1.4); smallText('ЗАКОПАН!', '#c08a40', 1500); }); }
+    if (pooPile && el > 2400) for (let i = 0; i < 3; i++) fx.glowAt(new THREE.Vector3(V.x + Math.cos(t * 7 + i * 2) * 0.6, 1.4 + Math.sin(t * 9 + i) * 0.3, Math.sin(t * 7 + i * 2) * 0.4), '#202020', 0.05);
   } else if (K === 'cheese') {
     ap = el < 700 ? seqPose('rats', 300, {}) : POSE.victory2;
     if (el > 300 && !ratSwarm) {
@@ -687,6 +733,7 @@ function fatalCam(V, el, dur, vdy = 0) {
 function clearFatality() {
   if (scanBar) { scene.remove(scanBar); scanBar = null; }
   if (ratSwarm) { for (const s of ratSwarm) scene.remove(s.r); ratSwarm = null; }
+  if (pooPile) { scene.remove(pooPile); pooPile = null; }
   if (bigBall) { scene.remove(bigBall); bigBall = null; }
   if (acid) { scene.remove(acid); acid = null; }
   for (const v of F.values()) v.ov = null;
@@ -699,7 +746,7 @@ function updateCamera(dt, t) {
   let pos, look, cut = false, kk = 5;
   const c = cineFrame(t);
   const fz = phase === 'fatality' || (phase === 'matchEnd' && fin) ? fatalityFrame(t, dt) : null;
-  if (!fin && (bigBall || acid || scanBar || ratSwarm)) clearFatality();
+  if (!fin && (bigBall || acid || scanBar || ratSwarm || pooPile)) clearFatality();
   if (fin && phase !== 'fatality' && phase !== 'matchEnd') { clearFatality(); fin = null; }
   if (!cine && !fin) for (const v of F.values()) v.ov = null;
   if (c) { pos = c.pos; look = c.look; cut = c.cut; kk = 10; }

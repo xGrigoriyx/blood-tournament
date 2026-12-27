@@ -12,6 +12,26 @@ function canvasTex(w, h, draw, repeat) {
 }
 const rnd = (a, b) => a + Math.random() * (b - a);
 
+// карта нормалей из яркости текстуры (рельеф камня)
+function normalFromTex(tex, strength = 2.5, repeat) {
+  const src = tex.image, w = src.width, h = src.height;
+  const g = src.getContext('2d'), d = g.getImageData(0, 0, w, h).data;
+  const H = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) H[i] = (d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11) / 255;
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const o = c.getContext('2d').createImageData(w, h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const l = H[y * w + ((x - 1 + w) % w)], r = H[y * w + ((x + 1) % w)], u = H[((y - 1 + h) % h) * w + x], dn = H[((y + 1) % h) * w + x];
+    let nx = (l - r) * strength, ny = (u - dn) * strength, nz = 1;
+    const len = Math.hypot(nx, ny, nz); nx /= len; ny /= len; nz /= len;
+    const k = (y * w + x) * 4;
+    o.data[k] = (nx * 0.5 + 0.5) * 255; o.data[k + 1] = (ny * 0.5 + 0.5) * 255; o.data[k + 2] = (nz * 0.5 + 0.5) * 255; o.data[k + 3] = 255;
+  }
+  c.getContext('2d').putImageData(o, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(repeat[0], repeat[1]); }
+  return t;
+}
 export function glowTexture(color = '255,200,120') {
   return canvasTex(128, 128, (g) => {
     const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
@@ -183,7 +203,7 @@ export function buildArena(scene) {
 
   // пол
   const floorTex = canvasTex(1024, 1024, stoneFloor, [6, 3]);
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(60, 30), new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.5, metalness: 0.15, color: '#bbaaa2' }));
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(60, 30), new THREE.MeshStandardMaterial({ map: floorTex, normalMap: normalFromTex(floorTex, 6, [6, 3]), normalScale: new THREE.Vector2(1.2, 1.2), roughness: 0.45, metalness: 0.15, color: '#bbaaa2' }));
   floor.rotation.x = -Math.PI / 2; floor.position.z = -6; floor.receiveShadow = true;
   scene.add(floor);
   const em = new THREE.Mesh(new THREE.PlaneGeometry(6.5, 6.5), new THREE.MeshStandardMaterial({ map: canvasTex(1024, 1024, emblem), transparent: true, roughness: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 }));
@@ -191,7 +211,8 @@ export function buildArena(scene) {
   scene.add(em);
 
   // задняя стена храма
-  const wallMat = new THREE.MeshStandardMaterial({ map: canvasTex(512, 512, wallTex, [8, 2]), roughness: 0.9, color: '#a09088' });
+  const wallTx = canvasTex(512, 512, wallTex, [8, 2]);
+  const wallMat = new THREE.MeshStandardMaterial({ map: wallTx, normalMap: normalFromTex(wallTx, 5, [8, 2]), roughness: 0.85, color: '#a09088' });
   const wall = new THREE.Mesh(new THREE.BoxGeometry(60, 9, 1.2), wallMat);
   wall.position.set(0, 4.5, -9); wall.receiveShadow = true; scene.add(wall);
   // карниз и крыша
@@ -279,7 +300,7 @@ export function buildArena(scene) {
   scene.add(new THREE.HemisphereLight('#7a5a7a', '#1a0a08', 0.75));
   const key = new THREE.DirectionalLight('#ffd8b0', 2.4);
   key.position.set(4, 9, 7); key.castShadow = true;
-  key.shadow.mapSize.set(2048, 2048);
+  key.shadow.mapSize.set(4096, 4096); key.shadow.radius = 3;
   const sc = key.shadow.camera; sc.left = -8; sc.right = 8; sc.top = 6; sc.bottom = -3; sc.near = 1; sc.far = 30;
   key.shadow.bias = -0.0004; key.shadow.normalBias = 0.02;
   scene.add(key); scene.add(key.target);
@@ -309,7 +330,87 @@ export function buildArena(scene) {
   for (const [x, z, r] of [[-3.5, -4, 0.25], [2.5, -5, -0.2], [7, -3.5, 0.15]]) {
     const cone = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 2.2, 12, 20, 1, true), shaftMat); cone.position.set(x, 6, z); cone.rotation.z = r; scene.add(cone);
   }
+  // ---- ров с текущей водой ----
+  const noiseC = document.createElement('canvas'); noiseC.width = noiseC.height = 256;
+  { const g = noiseC.getContext('2d'); g.fillStyle = '#808080'; g.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 400; i++) { const x = rnd(0, 256), y = rnd(0, 256), r = rnd(4, 22); const gr = g.createRadialGradient(x, y, 0, x, y, r); const l = rnd(60, 200) | 0; gr.addColorStop(0, `rgba(${l},${l},${l},0.5)`); gr.addColorStop(1, `rgba(${l},${l},${l},0)`); g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2); } }
+  const noiseTex = new THREE.CanvasTexture(noiseC);
+  const waterN = normalFromTex(noiseTex, 4, [10, 1]);
+  const water = new THREE.Mesh(new THREE.PlaneGeometry(40, 1.4), new THREE.MeshStandardMaterial({ color: '#0d2a3a', roughness: 0.06, metalness: 0.4, normalMap: waterN, normalScale: new THREE.Vector2(0.8, 0.8), transparent: true, opacity: 0.92 }));
+  water.rotation.x = -Math.PI / 2; water.position.set(0, -0.08, -4.9); scene.add(water);
+  const waterN2 = waterN.clone(); waterN2.repeat.set(7, 1.3); water.material.userData.n2 = waterN2;
+  const curbMat = new THREE.MeshStandardMaterial({ color: '#3a302c', roughness: 0.8 });
+  for (const z of [-4.15, -5.65]) { const c = new THREE.Mesh(new THREE.BoxGeometry(40, 0.12, 0.18), curbMat); c.position.set(0, 0.02, z); c.receiveShadow = true; scene.add(c); }
+  const pit = new THREE.Mesh(new THREE.PlaneGeometry(40, 1.4), new THREE.MeshBasicMaterial({ color: '#02080c' })); pit.rotation.x = -Math.PI / 2; pit.position.set(0, -0.3, -4.9); scene.add(pit);
+  // водопады из стены
+  const fallC = document.createElement('canvas'); fallC.width = 64; fallC.height = 256;
+  { const g = fallC.getContext('2d'); for (let i = 0; i < 90; i++) { const x = rnd(0, 64), w = rnd(1, 4); g.fillStyle = `rgba(200,230,255,${rnd(0.15, 0.6)})`; g.fillRect(x, rnd(0, 256), w, rnd(40, 160)); } }
+  const fallTex = new THREE.CanvasTexture(fallC); fallTex.wrapS = fallTex.wrapT = THREE.RepeatWrapping;
+  A.falls = [];
+  for (const x of [-3.2, 3.2]) {
+    const f = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 5.2), new THREE.MeshBasicMaterial({ map: fallTex, transparent: true, opacity: 0.75, blending: THREE.AdditiveBlending, depthWrite: false, color: '#7aaacc' }));
+    f.position.set(x, 2.55, -5.3); f.rotation.x = -0.18; scene.add(f);
+    const spout = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.3, 0.6), curbMat); spout.position.set(x, 5.2, -5.7); scene.add(spout);
+    const skull = new THREE.Mesh(new THREE.SphereGeometry(0.35, 14, 10), new THREE.MeshStandardMaterial({ color: '#c8bfa8', roughness: 0.7 })); skull.position.set(x, 5.6, -5.65); scene.add(skull);
+    A.falls.push({ x, f });
+  }
+  // ---- огненные столбы из решёток ----
+  A.jets = [];
+  const jetTex = glowTexture('255,140,50');
+  for (const [x, z] of [[-8.5, -4.3], [-1.6, -6.0], [1.6, -6.0], [8.5, -4.3]]) {
+    const grate = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.05, 16), new THREE.MeshStandardMaterial({ color: '#1a1a1a', metalness: 0.8, roughness: 0.4 })); grate.position.set(x, 0.03, z); scene.add(grate);
+    const light = new THREE.PointLight('#ff6a20', 0, 12, 1.6); light.position.set(x, 1.5, z); scene.add(light);
+    const parts = [];
+    for (let i = 0; i < 26; i++) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: jetTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, color: i % 3 ? '#ff7a2a' : '#ffd060', opacity: 0 })); s.userData = { ph: Math.random(), ox: rnd(-0.2, 0.2), oz: rnd(-0.2, 0.2) }; scene.add(s); parts.push(s); }
+    A.jets.push({ x, z, light, parts, next: rnd(1, 6), on: 0 });
+  }
+  // ---- облака и молнии в небе ----
+  A.clouds = [];
+  for (let i = 0; i < 8; i++) {
+    const c = new THREE.Sprite(new THREE.SpriteMaterial({ map: mistTex, color: '#3a1a28', transparent: true, opacity: 0.5, depthWrite: false, fog: false }));
+    c.scale.set(rnd(40, 70), rnd(10, 18), 1); c.position.set(rnd(-90, 90), rnd(22, 40), -110); c.userData.v = rnd(1, 3); scene.add(c); A.clouds.push(c);
+  }
+  const hemi = scene.children.find(o => o.isHemisphereLight);
+  A.sky = { next: rnd(4, 9), flash: 0, line: null };
   A.update = (t, dt) => {
+    // вода течёт
+    water.material.normalMap.offset.x = t * 0.18; water.material.normalMap.offset.y = Math.sin(t * 0.5) * 0.05;
+    fallTex.offset.y = t * 1.6;
+    for (const fl of A.falls) if (Math.random() < 0.5) {
+      const s = A.mist[(Math.random() * A.mist.length) | 0];
+    }
+    // огненные столбы
+    for (const j of A.jets) {
+      j.next -= dt;
+      if (j.next <= 0 && j.on <= 0) { j.on = 1.1; j.next = rnd(3, 8); A.onJet && A.onJet(j); }
+      const active = j.on > 0;
+      if (active) j.on -= dt;
+      const k = active ? Math.min(1, j.on * 3, (1.1 - j.on) * 6) : 0;
+      j.light.intensity = k * 60 * (0.8 + Math.random() * 0.4);
+      for (const s of j.parts) {
+        const u = s.userData, q = (t * 2.2 + u.ph) % 1;
+        s.position.set(j.x + u.ox * (1 + q * 2), q * 3.4 * k + 0.1, j.z + u.oz);
+        const sz = (0.5 + q * 1.4) * k; s.scale.set(sz, sz * 1.4, 1); s.material.opacity = (1 - q) * k;
+      }
+    }
+    // облака и молнии
+    for (const c of A.clouds) { c.position.x += c.userData.v * dt; if (c.position.x > 110) c.position.x = -110; }
+    const S2 = A.sky;
+    S2.next -= dt;
+    if (S2.next <= 0) {
+      S2.next = rnd(5, 12); S2.flash = 1;
+      if (S2.line) scene.remove(S2.line);
+      const pts = []; let x = rnd(-60, 60), y = 60;
+      while (y > 8) { pts.push(new THREE.Vector3(x, y, -100)); x += rnd(-6, 6); y -= rnd(3, 7); }
+      S2.line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: '#e0d8ff', transparent: true, fog: false }));
+      scene.add(S2.line); A.onThunder && A.onThunder();
+    }
+    if (S2.flash > 0) {
+      S2.flash -= dt * 2.5;
+      const f = Math.max(0, S2.flash) * (Math.random() < 0.7 ? 1 : 0.3);
+      if (hemi) hemi.intensity = 0.75 + f * 2.5;
+      if (S2.line) S2.line.material.opacity = f;
+    } else if (hemi) hemi.intensity = 0.75;
     for (const s of A.mist) { s.position.x += s.userData.v * dt; if (s.position.x > 13) s.position.x = -13; if (s.position.x < -13) s.position.x = 13; }
     for (const f of A.fires) {
       f.light.intensity = f.base * (0.8 + Math.sin(t * 13 + f.x) * 0.1 + Math.sin(t * 29 + f.z) * 0.1 + Math.random() * 0.1);
