@@ -197,7 +197,7 @@ function updateFighters(dt, t) {
     rig.setVisible(!f.hidden && !hide);
     // вспышка при ударе / неуязвимость при вставании
     v.flash = Math.max(0, v.flash - dt * 6);
-    rig.setFlash(v.flash * 0.2 + (f.inv && !f.down && !f.air && !f.dead ? (Math.sin(t * 30) * 0.5 + 0.5) * 0.15 : 0));
+    rig.setFlash(v.flash * 0.07 + (f.inv && !f.down && !f.air && !f.dead ? (Math.sin(t * 30) * 0.5 + 0.5) * 0.15 : 0));
     // волосы Патлатого разлетаются при движении
     if (rig.hairG) rig.hairG.rotation.x = clamp(-Math.abs(f.vx) / 1500 - (f.y > 1 ? 0.3 : 0), -0.6, 0) + Math.sin(t * 3) * 0.03;
   }
