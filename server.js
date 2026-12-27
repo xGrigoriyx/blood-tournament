@@ -20,7 +20,7 @@ const MAX_HP = 100;
 const ROUND_TIME = 90;
 const WINS_NEEDED = 2;
 const BODY_W = 34;
-const TICK = 60, SEND_EVERY = 2;
+const TICK = 60, SEND_EVERY = 1;
 const FB_HP = 30, FB_DMG = 30;
 
 // ---------- Бойцы ----------
@@ -37,6 +37,10 @@ const CHARS = {
             d1: 'Плевок дугой', d2: 'Язык-кнут издалека' },
   ball:   { name: 'Бомбардир', color: '#e88fb4', s1: 'ball',   s2: 'slide',
             d1: 'Мяч с рикошетом', d2: 'Подкат в ноги' },
+  rat:    { name: 'Крысачел',  color: '#3a6ad0', s1: 'cheese', s2: 'rats',
+            d1: 'Бросок сыра', d2: 'Крысиная стая по полу (блок — сидя)' },
+  babka:  { name: 'Бабка',     color: '#e0302a', s1: 'laser',  s2: 'hat', s3: 'receipts',
+            d1: 'Лазер сканера — «пик!»', d2: 'Шляпа-бумеранг', d3: 'Веер чеков' },
 };
 
 // ---------- Приёмы ----------
@@ -72,6 +76,11 @@ const MOVES = {
   scream:  M({ st: 260, end: 620, cd: 2600 }),
   spit:    M({ st: 260, end: 600, cd: 2600 }),
   ball:    M({ st: 260, end: 600, cd: 2600 }),
+  laser:   M({ st: 220, end: 560, cd: 2600 }),
+  cheese:  M({ st: 240, end: 600, cd: 2600 }),
+  receipts:M({ st: 200, end: 560, cd: 2400 }),
+  rats:    M({ st: 200, end: 560, cd: 3200 }),
+  hat:     M({ st: 240, end: 600, cd: 3200 }),
   tongue:  M({ st: 260, end: 700, cd: 2600 }),
   bite:    M({ st: 60, hits: [[60, 360, 12]], end: 560, rng: 75, lvl: 'mid', stun: 420, push: 220, vel: [60, 360, 1050], heal: 5, cd: 2600 }),
   teleport:M({ st: 200, end: 640, cd: 3200 }),
@@ -99,7 +108,7 @@ function newFighterState(p, side) {
     x: side < 0 ? 330 : 670, y: 0, vx: 0, vy: 0, facing: side < 0 ? 1 : -1,
     hp: +process.env.TEST_HP || MAX_HP, action: null, actionT: 0, hitIdx: 0, connected: false, buf: null, hopped: false,
     stunUntil: 0, downUntil: 0, blockUntil: 0, invulnUntil: 0, airHit: false, juggle: 0,
-    cd1: 0, cd2: 0, dizzy: false, dead: false, hidden: false, crouch: false, blocking: false,
+    cd1: 0, cd2: 0, cd3: 0, dizzy: false, dead: false, hidden: false, crouch: false, blocking: false,
     dash: 0, dashDir: 0, combo: 0, comboDmg: 0, react: null, reactT: 0, dirHist: [],
     leaping: false, fbCd: 0,
   });
@@ -141,7 +150,7 @@ function endRound(winnerId, reason) {
     match.phase = 'finish';
     match.phaseUntil = now() + 6000;
     l.dead = false; l.dizzy = true; l.hp = 1; l.action = null; l.downUntil = 0; l.stunUntil = 0; l.vx = 0; l.airHit = false;
-    io.emit('announce', { text: 'ДОБИВАЙ ЕГО!', sub: `${w.name}: подойди и жми I или O`, say: 'Добивай его!', kind: 'finish' });
+    io.emit('announce', { text: 'ДОБИВАЙ ЕГО!', sub: `${w.name}: жми I или O`, say: 'Добивай его!', kind: 'finish' });
   } else if (w.wins >= WINS_NEEDED) {
     finishMatch(winnerId, false);
   } else {
@@ -185,7 +194,8 @@ function startAction(p, type, t) {
 }
 
 function canSpecial(p, which, t) {
-  return grounded(p) && t >= (which === 1 ? p.cd1 : p.cd2);
+  if (which === 3 && !CHARS[p.char].s3) return false;
+  return grounded(p) && t >= (which === 1 ? p.cd1 : which === 2 ? p.cd2 : p.cd3);
 }
 
 function motion(p, seq, t) {
@@ -197,11 +207,17 @@ function onAttack(p, btn, t) {
   if (!match || !fighters.includes(p.id)) return;
   const o = opponentOf(p);
   if (match.phase === 'finish') {
-    if (p.id !== match.roundWinner || !o || busy(p, t)) return;
+    if (p.id !== match.roundWinner || !o || p.dead) return;
     let kind = null;
-    if (btn === 's1' && Math.abs(o.x - p.x) <= 180) kind = CHARS[p.char].s1;
-    if (btn === 's2' && Math.abs(o.x - p.x) <= 130) kind = 'sky';
+    if (btn === 's1' || btn === 's3') kind = CHARS[p.char].s1;
+    if (btn === 's2') kind = 'sky';
     if (!kind) return;
+    // добивание с любого расстояния: победитель встаёт рядом с жертвой
+    const want = kind === 'sky' ? 95 : 140;
+    let side = Math.sign(p.x - o.x) || -1;
+    if (o.x + side * want < 40 || o.x + side * want > STAGE_W - 40) side = -side;
+    p.x = o.x + side * want; p.y = 0; p.vy = 0; p.airHit = false; p.stunUntil = 0; p.downUntil = 0; p.blockUntil = 0; p.dash = 0;
+    io.emit('teleport', { id: p.id, x: p.x, quiet: true });
     match.phase = 'fatality';
     match.finisher = { by: p.id, victim: o.id, kind, t };
     match.phaseUntil = t + (kind === 'sky' ? 4400 : 3800);
@@ -244,8 +260,8 @@ function onAttack(p, btn, t) {
   if (btn === 'p' && motion(p, '26', t) && canSpecial(p, 1, t)) btn = 's1';
   else if (btn === 'k' && motion(p, '46', t) && canSpecial(p, 2, t)) btn = 's2';
 
-  if (btn === 's1' || btn === 's2') {
-    const which = btn === 's1' ? 1 : 2;
+  if (btn === 's1' || btn === 's2' || btn === 's3') {
+    const which = btn === 's1' ? 1 : btn === 's2' ? 2 : 3;
     if (!canSpecial(p, which, t)) return;
     startSpecial(p, which, t);
     return;
@@ -257,9 +273,9 @@ function onAttack(p, btn, t) {
 }
 
 function startSpecial(p, which, t) {
-  const kind = which === 1 ? CHARS[p.char].s1 : CHARS[p.char].s2;
+  const kind = which === 1 ? CHARS[p.char].s1 : which === 2 ? CHARS[p.char].s2 : CHARS[p.char].s3;
   startAction(p, kind, t);
-  if (which === 1) p.cd1 = t + MOVES[kind].cd; else p.cd2 = t + MOVES[kind].cd;
+  if (which === 1) p.cd1 = t + MOVES[kind].cd; else if (which === 2) p.cd2 = t + MOVES[kind].cd; else p.cd3 = t + MOVES[kind].cd;
   io.emit('special', { id: p.id, kind });
 }
 
@@ -339,6 +355,11 @@ function fireProjectile(p, kind, t) {
   if (kind === 'bolt') projectiles.push({ id: projId++, owner: p.id, kind, x: p.x + f * 60, y: 130, vx: f * 950, vy: 0, dmg: 10, push: 180, w: 40, h: 30, born: t });
   else if (kind === 'scream') projectiles.push({ id: projId++, owner: p.id, kind, x: p.x + f * 60, y: 115, vx: f * 540, vy: 0, dmg: 8, push: 560, w: 60, h: 100, born: t });
   else if (kind === 'spit') projectiles.push({ id: projId++, owner: p.id, kind, x: p.x + f * 50, y: 155, vx: f * 580, vy: 520, grav: true, dmg: 9, push: 150, w: 28, h: 28, born: t });
+  else if (kind === 'receipts') for (const vy of [-120, 160, 420]) projectiles.push({ id: projId++, owner: p.id, kind: 'receipt', x: p.x + f * 55, y: 140, vx: f * (860 + Math.random() * 120), vy, grav: true, gk: 0.25, dmg: 4, push: 110, w: 30, h: 22, born: t });
+  else if (kind === 'cheese') projectiles.push({ id: projId++, owner: p.id, kind, x: p.x + f * 50, y: 160, vx: f * 640, vy: 560, grav: true, dmg: 10, push: 180, w: 30, h: 26, born: t });
+  else if (kind === 'rats') projectiles.push({ id: projId++, owner: p.id, kind, x: p.x + f * 60, y: 14, vx: f * 560, vy: 0, dmg: 9, push: 200, w: 70, h: 26, born: t, lvl: 'low', knock: true });
+  else if (kind === 'laser') projectiles.push({ id: projId++, owner: p.id, kind, x: p.x + f * 70, y: 140, vx: f * 1500, vy: 0, dmg: 9, push: 160, w: 60, h: 18, born: t });
+  else if (kind === 'hat') projectiles.push({ id: projId++, owner: p.id, kind, x: p.x + f * 50, y: 150, vx: f * 820, vy: 0, dmg: 10, push: 220, w: 46, h: 30, born: t, boomer: true });
   else if (kind === 'ball') projectiles.push({ id: projId++, owner: p.id, kind, x: p.x + f * 55, y: 40, vx: f * 780, vy: 650, grav: true, bounce: true, dmg: 11, push: 260, w: 34, h: 34, born: t });
 }
 
@@ -353,7 +374,7 @@ function updateAction(p, o, t) {
   else if (m.vel && el > m.vel[1]) p.vx *= 0.8;
 
   switch (p.action) {
-    case 'bolt': case 'scream': case 'spit': case 'ball':
+    case 'bolt': case 'scream': case 'spit': case 'ball': case 'laser': case 'hat': case 'cheese': case 'rats': case 'receipts':
       if (el >= m.st && p.hitIdx === 0) { p.hitIdx = 1; fireProjectile(p, p.action, t); }
       break;
     case 'tongue':
@@ -439,9 +460,10 @@ function updateAction(p, o, t) {
   if (p.buf && NORMALS.has(p.action) && el >= m.hitEnd - 10) {
     const b = p.buf;
     if (t - b.t > 420) p.buf = null;
-    else if (b.btn === 's1' || b.btn === 's2') {
+    else if (b.btn === 's1' || b.btn === 's2' || b.btn === 's3') {
       // отмена в спецприём, если удар попал
-      if (p.connected && canSpecial(p, b.btn === 's1' ? 1 : 2, t)) { startSpecial(p, b.btn === 's1' ? 1 : 2, t); return; }
+      const w = b.btn === 's1' ? 1 : b.btn === 's2' ? 2 : 3;
+      if (p.connected && canSpecial(p, w, t)) { startSpecial(p, w, t); return; }
       if (el > m.end - 30) p.buf = null;
     } else if (m.chain && (b.btn === 'p' || b.btn === 'k')) {
       const next = m.chain[(b.d ? 'd' : '') + b.btn] || m.chain[b.btn];
@@ -504,18 +526,23 @@ function updateFighter(p, t, dt) {
 function updateProjectiles(t, dt) {
   for (const pr of [...projectiles]) {
     pr.x += pr.vx * dt;
-    if (pr.grav) { pr.vy -= GRAVITY * 0.6 * dt; pr.y += pr.vy * dt; }
+    if (pr.grav) { pr.vy -= GRAVITY * (pr.gk || 0.6) * dt; pr.y += pr.vy * dt; }
+    if (pr.boomer) pr.x = Math.max(-40, Math.min(STAGE_W + 40, pr.x));
     if (pr.bounce) {
       if (pr.y < 17) { pr.y = 17; pr.vy = Math.abs(pr.vy) * 0.72; if (pr.vy < 200) pr.vy = 420; }
       if ((pr.x < 20 || pr.x > STAGE_W - 20) && !pr.walled) { pr.walled = true; pr.vx = -pr.vx; pr.x = Math.max(20, Math.min(STAGE_W - 20, pr.x)); }
     }
     const owner = players[pr.owner];
     const o = owner && opponentOf(owner);
-    let gone = pr.x < -50 || pr.x > STAGE_W + 50 || pr.y < 0 || t - pr.born > (pr.bounce ? 3200 : 4000);
+    if (pr.boomer && owner) {   // шляпа летит назад к хозяйке
+      if (!pr.back && t - pr.born > 520) { pr.back = true; }
+      if (pr.back) { pr.vx += Math.sign(owner.x - pr.x) * 3200 * dt; pr.vx = Math.max(-1000, Math.min(1000, pr.vx)); if (Math.abs(owner.x - pr.x) < 40 && t - pr.born > 700) { projectiles = projectiles.filter(x => x !== pr); continue; } }
+    }
+    let gone = pr.x < -50 || pr.x > STAGE_W + 50 || pr.y < 0 || t - pr.born > (pr.bounce ? 3200 : pr.boomer ? 2600 : 4000);
     if (!gone && o && !o.dead && match.phase === 'fight' && t >= o.invulnUntil && t >= o.downUntil && !o.hidden) {
       const top = o.y + (o.crouch ? 110 : 180), bottom = o.y;
       if (Math.abs(o.x - pr.x) < 30 + pr.w / 2 && pr.y - pr.h / 2 < top && pr.y + pr.h / 2 > bottom) {
-        applyHit(owner, o, { dmg: pr.dmg, push: pr.push, stun: 400, lvl: 'mid' }, t, { kind: pr.kind, y: pr.y });
+        applyHit(owner, o, { dmg: pr.dmg, push: pr.push, stun: 400, lvl: pr.lvl || 'mid', knock: pr.knock, sweep: pr.knock }, t, { kind: pr.kind, y: pr.y });
         gone = true;
       }
     }
@@ -535,7 +562,7 @@ function separate(a, b) {
 }
 
 function freezeShift(p, ms) {
-  for (const k of ['actionT', 'stunUntil', 'downUntil', 'blockUntil', 'invulnUntil', 'dash', 'cd1', 'cd2', 'reactT', 'fbCd'])
+  for (const k of ['actionT', 'stunUntil', 'downUntil', 'blockUntil', 'invulnUntil', 'dash', 'cd1', 'cd2', 'cd3', 'reactT', 'fbCd'])
     if (p[k]) p[k] += ms;
 }
 
@@ -595,13 +622,14 @@ function botThink(p, t) {
   const r = Math.random();
   if (dist > 300) {
     if (t >= p.cd1 && r < 0.15 && C.s1 !== 'bite' && (C.s1 !== 'tongue' || dist < 420)) { onAttack(p, 's1', t); return; }
-    if (t >= p.cd2 && r < 0.22 && ['teleport', 'leap', 'whip'].includes(C.s2) && (C.s2 !== 'whip' || dist < 300)) { onAttack(p, 's2', t); return; }
+    if (t >= p.cd2 && r < 0.22 && ['teleport', 'leap', 'whip', 'hat', 'rats'].includes(C.s2) && (C.s2 !== 'whip' || dist < 300)) { onAttack(p, 's2', t); return; }
+    if (C.s3 && t >= p.cd3 && r < 0.3) { onAttack(p, 's3', t); return; }
     if (r < 0.3) { p.dash = t + 230; p.dashDir = toward; return; }
     setDir(toward); return;
   }
   if (dist > 125) {
     if (r < 0.06) { inp.u = 1; setDir(toward); B.plan = ['k']; return; }
-    if (r < 0.13 && t >= p.cd2 && ['slide', 'whip', 'leap', 'whirl'].includes(C.s2)) { onAttack(p, 's2', t); return; }
+    if (r < 0.13 && t >= p.cd2 && ['slide', 'whip', 'leap', 'whirl', 'hat', 'rats'].includes(C.s2)) { onAttack(p, 's2', t); return; }
     if (r < 0.2 && t >= p.cd1) { onAttack(p, 's1', t); return; }
     setDir(toward); return;
   }
@@ -675,7 +703,7 @@ setInterval(() => {
       hp: p.hp, wins: p.wins, act: p.action, at: p.action ? t - p.actionT : 0,
       stun: t < p.stunUntil, bst: t < p.blockUntil, down: t < p.downUntil, air: p.airHit, dead: p.dead, dizzy: p.dizzy,
       crouch: p.crouch, block: p.blocking, vx: Math.round(p.vx), vy: Math.round(p.vy), dash: t < p.dash ? p.dashDir * p.facing : 0,
-      cd1: Math.max(0, p.cd1 - t), cd2: Math.max(0, p.cd2 - t), hidden: !!p.hidden, meter: Math.round(p.meter),
+      cd1: Math.max(0, p.cd1 - t), cd2: Math.max(0, p.cd2 - t), cd3: CHARS[p.char].s3 ? Math.max(0, p.cd3 - t) : -1, hidden: !!p.hidden, meter: Math.round(p.meter),
       fb: !p.fbUsed && p.hp <= FB_HP && t >= p.fbCd && !p.dead && match && match.phase === 'fight', combo: p.combo, react: p.react, rt: t - p.reactT, bot: !!p.bot,
       leap: p.leaping, inv: t < p.invulnUntil,
     }));
@@ -683,7 +711,7 @@ setInterval(() => {
       phase: match ? match.phase : 'waiting', round: match ? match.round : 0,
       timer: match ? Math.ceil(match.timer) : 0, fighters: fs,
       queue: queue.map(id => players[id] && { id, name: players[id].name, char: players[id].char, score: players[id].score || 0, bot: !!players[id].bot }).filter(Boolean),
-      proj: projectiles.map(p => ({ id: p.id, k: p.kind, x: Math.round(p.x), y: Math.round(p.y), f: Math.sign(p.vx) })),
+      proj: projectiles.map(p => ({ id: p.id, k: p.kind, x: Math.round(p.x), y: Math.round(p.y), f: Math.sign(p.vx), o: p.owner })),
       fin: match && match.finisher ? { ...match.finisher, el: t - match.finisher.t } : null,
       cine: match && match.cine ? { by: match.cine.by, victim: match.cine.victim, el: t - match.cine.t } : null,
       freeze: match ? t < match.freezeUntil : false,
@@ -751,7 +779,7 @@ io.on('connection', (socket) => {
 
   socket.on('atk', (btn) => {
     const p = players[socket.id];
-    if (!p || !['p', 'k', 's1', 's2', 'g', 'fb', 'br', 's'].includes(btn)) return;
+    if (!p || !['p', 'k', 's1', 's2', 's3', 'g', 'fb', 'br', 's'].includes(btn)) return;
     onAttack(p, btn === 's' ? 's1' : btn, now());
   });
 
