@@ -878,10 +878,12 @@ function updatePreview(dt, t) {
   approach(previewRig.cur, pose, 1 - Math.exp(-25 * dt));
   previewRig.rig.apply(previewRig.cur, 2.0, 0, 0.3);
 }
-function startGame(vsBot) {
+function startGame(vsBot, mode) {
   const name = $('name').value || 'Боец';
+  training = mode === 'training';
   try { localStorage.setItem('btChar', chosen); localStorage.setItem('btName', name); } catch (e) {}
-  socket.emit('join', { name, char: chosen, vsBot });
+  socket.emit('join', { name, char: chosen, vsBot, mode });
+  if (training) $('hint').innerHTML = 'ТРЕНИРОВКА · <b>T</b> — режим манекена (стоит / блок / сидя / прыгает / дерётся) · здоровье восстанавливается · шкала всегда полная · <b>Y</b> смертельный удар · <b>Esc</b> — выход в меню';
   $('lobby').style.display = 'none';
   $('hint').style.display = 'block'; $('queue').style.display = 'block'; $('musicBtn').style.display = 'block';
   joined = true;
@@ -889,6 +891,8 @@ function startGame(vsBot) {
 }
 $('go').onclick = () => startGame(false);
 $('goBot').onclick = () => startGame(true);
+$('goTrain').onclick = () => startGame(false, 'training');
+let training = false;
 $('name').onkeydown = e => { if (e.key === 'Enter') startGame(false); };
 $('musicBtn').onclick = e => { initAudio(); const on = toggleMusic(); e.currentTarget.textContent = on ? '🎵 Музыка (M)' : '🔇 Музыка (M)'; e.currentTarget.blur(); };
 
@@ -916,6 +920,8 @@ function myFighter() { return S && S.fighters.find(f => f.id === myId); }
 addEventListener('keydown', e => {
   if (e.code === 'KeyH' && joined && !e.repeat) { const m = $('moves'); m.style.display = m.style.display === 'block' ? 'none' : 'block'; }
   if (!joined) return;
+  if (training && e.code === 'KeyT' && !e.repeat) socket.emit('tmode');
+  if (training && e.code === 'Escape') location.reload();
   if (e.code === 'KeyM' && !e.repeat) { const on = toggleMusic(); $('musicBtn').textContent = on ? '🎵 Музыка (M)' : '🔇 Музыка (M)'; }
   if (KEYMAP[e.code]) {
     e.preventDefault();
@@ -973,6 +979,6 @@ loadBase().then(() => {
   $('loading').style.display = 'none';
   makePreview();
   if (S) syncFighters(S.fighters);
-  if (Q.get('auto')) { chosen = Q.get('auto'); makePreview(); startGame(Q.get('bot') === '1'); }
+  if (Q.get('auto')) { chosen = Q.get('auto'); makePreview(); startGame(Q.get('bot') === '1', Q.get('mode') || undefined); }
 }).catch(e => { $('loading').textContent = 'Ошибка загрузки модели: ' + e.message; });
 frame();
