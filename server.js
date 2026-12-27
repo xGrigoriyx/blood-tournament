@@ -96,6 +96,11 @@ const MOVES = {
 };
 const NORMALS = new Set(['jab', 'cross', 'kfin', 'knee', 'kick', 'kick2', 'spin', 'elbow', 'upper', 'sweep', 'rh', 'over']);
 
+// ---------- Комната: свой бой, своя очередь (общая арена или тренировка) ----------
+function createRoom(roomName, opts = {}) {
+const TRAINING = !!opts.training;
+let interval = null;
+const emit = (ev, d) => io.to(roomName).emit(ev, d);
 let players = {};      // все подключённые, кто вошёл
 let queue = [];        // очередь id: первые двое дерутся
 let fighters = [];     // [id, id] текущий бой
@@ -128,7 +133,7 @@ function startMatchIfPossible() {
   a.wins = process.env.TEST_FINISH ? 1 : 0; b.wins = a.wins; a.meter = 0; b.meter = 0; a.fbUsed = false; b.fbUsed = false;
   match = { round: 0, phase: 'intro', phaseUntil: 0, timer: ROUND_TIME, winner: null, roundWinner: null, finisher: null, cine: null, freezeUntil: 0 };
   startRound();
-  io.emit('feed', `⚔️ Бой: ${a.name} против ${b.name}`);
+  emit('feed', `⚔️ Бой: ${a.name} против ${b.name}`);
 }
 
 function startRound() {
@@ -142,7 +147,7 @@ function startRound() {
   match.roundWinner = null;
   match.cine = null;
   const last = a.wins === 1 && b.wins === 1;
-  io.emit('announce', { text: last ? 'ПОСЛЕДНИЙ РАУНД' : `РАУНД ${match.round}`, sub: 'В БОЙ!', say: last ? 'Последний раунд. В бой!' : `Раунд ${match.round}. В бой!`, kind: 'round' });
+  emit('announce', { text: last ? 'ПОСЛЕДНИЙ РАУНД' : `РАУНД ${match.round}`, sub: 'В БОЙ!', say: last ? 'Последний раунд. В бой!' : `Раунд ${match.round}. В бой!`, kind: 'round' });
 }
 
 function endRound(winnerId, reason) {
@@ -154,13 +159,13 @@ function endRound(winnerId, reason) {
     match.phase = 'finish';
     match.phaseUntil = now() + 6000;
     l.dead = false; l.dizzy = true; l.hp = 1; l.action = null; l.downUntil = 0; l.stunUntil = 0; l.vx = 0; l.airHit = false;
-    io.emit('announce', { text: 'ДОБИВАЙ ЕГО!', sub: `${w.name}: жми I или O`, say: 'Добивай его!', kind: 'finish' });
+    emit('announce', { text: 'ДОБИВАЙ ЕГО!', sub: `${w.name}: жми I или O`, say: 'Добивай его!', kind: 'finish' });
   } else if (w.wins >= WINS_NEEDED) {
     finishMatch(winnerId, false);
   } else {
     match.phase = 'roundEnd';
     match.phaseUntil = now() + 3200;
-    io.emit('announce', { text: flawless ? 'БЕЗУПРЕЧНАЯ ПОБЕДА' : `${w.name} ПОБЕЖДАЕТ`, sub: reason === 'time' ? 'по времени' : '',
+    emit('announce', { text: flawless ? 'БЕЗУПРЕЧНАЯ ПОБЕДА' : `${w.name} ПОБЕЖДАЕТ`, sub: reason === 'time' ? 'по времени' : '',
       say: flawless ? 'Безупречная победа!' : `${w.name} побеждает`, kind: 'win' });
   }
 }
@@ -170,9 +175,9 @@ function finishMatch(winnerId, fatality) {
   match.phase = 'matchEnd';
   match.winner = winnerId;
   match.phaseUntil = now() + (fatality ? 5600 : 4200);
-  if (!fatality) io.emit('announce', { text: `${w.name} ПОБЕДИЛ`, sub: 'без добивания', say: `${w.name} победил`, kind: 'win' });
+  if (!fatality) emit('announce', { text: `${w.name} ПОБЕДИЛ`, sub: 'без добивания', say: `${w.name} победил`, kind: 'win' });
   w.score = (w.score || 0) + 1;
-  io.emit('feed', `🏆 ${w.name} выиграл бой${fatality ? ' с добиванием!' : ''}`);
+  emit('feed', `🏆 ${w.name} выиграл бой${fatality ? ' с добиванием!' : ''}`);
 }
 
 function afterMatch() {
@@ -222,12 +227,12 @@ function onAttack(p, btn, t) {
     let side = Math.sign(p.x - o.x) || -1;
     if (o.x + side * want < 40 || o.x + side * want > STAGE_W - 40) side = -side;
     p.x = o.x + side * want; p.y = 0; p.vy = 0; p.airHit = false; p.stunUntil = 0; p.downUntil = 0; p.blockUntil = 0; p.dash = 0;
-    io.emit('teleport', { id: p.id, x: p.x, quiet: true });
+    emit('teleport', { id: p.id, x: p.x, quiet: true });
     match.phase = 'fatality';
     match.finisher = { by: p.id, victim: o.id, kind, t };
     match.phaseUntil = t + (kind === 'sky' ? 4400 : 3800);
     p.action = 'fatality'; p.actionT = t; p.vx = 0; p.facing = o.x >= p.x ? 1 : -1;
-    io.emit('fatality', { by: p.id, victim: o.id, kind, x: o.x, name: p.name, char: p.char });
+    emit('fatality', { by: p.id, victim: o.id, kind, x: o.x, name: p.name, char: p.char });
     return;
   }
   if (match.phase !== 'fight' || match.cine) return;
@@ -240,8 +245,8 @@ function onAttack(p, btn, t) {
       if (p.airHit) p.vy = Math.min(p.vy, 0);
       o.action = null; o.vx = o.facing * -900; o.vy = 300; o.airHit = true; o.juggle = 9; o.stunUntil = t + 500;
       p.invulnUntil = t + 500;
-      io.emit('breaker', { id: p.id, x: (p.x + o.x) / 2 });
-      io.emit('announce', { text: 'ПРОЛОМ!', sub: '', say: 'Пролом!', kind: 'small' });
+      emit('breaker', { id: p.id, x: (p.x + o.x) / 2 });
+      emit('announce', { text: 'ПРОЛОМ!', sub: '', say: 'Пролом!', kind: 'small' });
     }
     return;
   }
@@ -254,9 +259,9 @@ function onAttack(p, btn, t) {
   if (busy(p, t)) return;
 
   if (btn === 'fb') {
-    if (p.fbUsed || p.hp > FB_HP || t < p.fbCd || !grounded(p)) return;
+    if ((p.fbUsed && !TRAINING) || (p.hp > FB_HP && !TRAINING) || t < p.fbCd || !grounded(p)) return;
     startAction(p, 'fb', t);
-    io.emit('fbStart', { id: p.id });
+    emit('fbStart', { id: p.id });
     return;
   }
   if (btn === 'g') { if (grounded(p)) startAction(p, 'grab', t); return; }
@@ -282,7 +287,7 @@ function startSpecial(p, which, t) {
   startAction(p, kind, t);
   p.specLock = t + 1100;
   if (which === 1) p.cd1 = t + MOVES[kind].cd; else if (which === 2) p.cd2 = t + MOVES[kind].cd; else p.cd3 = t + MOVES[kind].cd;
-  io.emit('special', { id: p.id, kind });
+  emit('special', { id: p.id, kind });
 }
 
 function blockedBy(att, def, lvl) {
@@ -303,7 +308,8 @@ function applyHit(att, def, m, t, opts = {}) {
   const dmg = Math.max(1, Math.round((opts.dmg || m.dmg || 5) * scale));
   // броня смертельного удара: урон проходит, но приём не сбивается
   const armored = def.action === 'fb' && t - def.actionT < MOVES.fb.st + 40;
-  def.hp = Math.max(0, def.hp - dmg);
+  def.hp = Math.max(TRAINING ? 1 : 0, def.hp - dmg);
+  def.lastHitT = t;
   if (!blocked) def.comboDmg += dmg;
   att.meter = Math.min(100, att.meter + dmg * (blocked ? 0.4 : 1.1));
   def.meter = Math.min(100, def.meter + dmg * 0.8);
@@ -336,9 +342,9 @@ function applyHit(att, def, m, t, opts = {}) {
   def.lastHitBy = att.id;
   const heavy = dmg >= 9 || !!m.launch || !!m.knock;
   match.freezeUntil = Math.max(match.freezeUntil, t + (blocked ? 40 : heavy ? 110 : 65));
-  io.emit('hit', { x: Math.round((att.x + def.x) / 2), y: Math.round(opts.y || (def.crouch ? 80 : def.y + 135)), dmg, blocked, kind: opts.kind || 'hit',
+  emit('hit', { x: Math.round((att.x + def.x) / 2), y: Math.round(opts.y || (def.crouch ? 80 : def.y + 135)), dmg, blocked, kind: opts.kind || 'hit',
     id: def.id, by: att.id, ko: def.hp <= 0, heavy, combo: blocked ? 0 : def.combo, cdmg: def.comboDmg, react });
-  if (!blocked && m.ender && def.combo >= 3) io.emit('combo', { id: att.id, name: m.ender });
+  if (!blocked && m.ender && def.combo >= 3) emit('combo', { id: att.id, name: m.ender });
   if (def.hp <= 0) {
     def.dead = true; def.action = null; def.vy = Math.max(def.vy, 650); def.vx = dir * 380; def.stunUntil = 0; def.airHit = true;
     match.freezeUntil = t + 260;
@@ -393,7 +399,7 @@ function updateAction(p, o, t) {
     case 'tongue':
       if (el >= m.st && p.hitIdx === 0) {
         p.hitIdx = 1;
-        io.emit('tongue', { id: p.id, x: p.x, facing: p.facing, len: 420 });
+        emit('tongue', { id: p.id, x: p.x, facing: p.facing, len: 420 });
         if (live && inReach(p, o, 420, 'mid') && grounded(o) && t >= o.invulnUntil && t >= o.downUntil) {
           if (!blockedBy(p, o, 'mid')) { o.x = p.x + p.facing * 85; o.vx = 0; }
           if (applyHit(p, o, { dmg: 6, push: 0, stun: 700, lvl: 'mid' }, t, { kind: 'tongue' })) p.connected = true;
@@ -405,7 +411,7 @@ function updateAction(p, o, t) {
       if (el >= m.st + 130 && p.hitIdx === 1) {
         p.hitIdx = 2; p.hidden = false;
         if (o) { p.x = Math.max(40, Math.min(STAGE_W - 40, o.x - o.facing * 95)); p.facing = o.x >= p.x ? 1 : -1; p.y = 0; }
-        io.emit('teleport', { id: p.id, x: p.x });
+        emit('teleport', { id: p.id, x: p.x });
       }
       break;
     case 'leap':
@@ -416,7 +422,7 @@ function updateAction(p, o, t) {
       }
       if (p.hitIdx === 1 && el > m.st + 150 && grounded(p)) {
         p.hitIdx = 2; p.leaping = false; p.vx = 0; p.actionT = t - (m.end - 300);  // короткое восстановление
-        io.emit('slam', { id: p.id, x: p.x });
+        emit('slam', { id: p.id, x: p.x });
         if (live && Math.abs(o.x - p.x) < 105 && Math.abs(o.y - p.y) < 120)
           if (applyHit(p, o, { dmg: 12, push: 260, knock: true, lvl: 'over' }, t, { kind: 'leap' })) p.connected = true;
       }
@@ -426,7 +432,7 @@ function updateAction(p, o, t) {
           && !['throw', 'thrown', 'fb'].includes(o.action) && Math.abs(o.x - p.x) < 95) {
         p.action = 'throw'; p.actionT = t; p.hitIdx = 0; o.action = 'thrown'; o.actionT = t;
         o.vx = 0; p.vx = 0; o.blocking = false; o.combo = 0; o.stunUntil = 0;
-        io.emit('throw', { id: p.id, victim: o.id });
+        emit('throw', { id: p.id, victim: o.id });
       }
       break;
     case 'throw':
@@ -448,7 +454,7 @@ function updateAction(p, o, t) {
         o.x = Math.max(40, Math.min(STAGE_W - 40, p.x + p.facing * 90)); o.y = 0; o.vy = 0;
         match.cine = { by: p.id, victim: o.id, t, until: t + 2700 };
         projectiles = [];
-        io.emit('fatalBlow', { by: p.id, victim: o.id, char: p.char });
+        emit('fatalBlow', { by: p.id, victim: o.id, char: p.char });
       }
       if (el > m.st + m.ac && p.hitIdx === 0) { p.hitIdx = 2; p.fbCd = t + 6000; }
       break;
@@ -527,7 +533,7 @@ function updateFighter(p, t, dt) {
     p.y += p.vy * dt;
   }
   if (p.y <= 0) {
-    if (p.airHit) io.emit('land', { id: p.id, x: Math.round(p.x), hard: p.vy < -700 });
+    if (p.airHit) emit('land', { id: p.id, x: Math.round(p.x), hard: p.vy < -700 });
     if (p.airHit && !p.dead) { p.downUntil = t + 750; p.invulnUntil = t + 1000; p.stunUntil = 0; p.combo = 0; p.comboDmg = 0; }
     p.y = 0; p.vy = 0; p.airHit = false; p.juggle = 0;
     if (p.action && MOVES[p.action] && MOVES[p.action].air) p.action = null;
@@ -583,9 +589,9 @@ function addBot() {
   const id = 'bot' + (++botN);
   const keys = Object.keys(CHARS);
   const char = process.env.TEST_BOTCHAR || keys[Math.floor(Math.random() * keys.length)];
-  players[id] = { id, name: 'Компьютер', char, score: 0, bot: { next: 0, plan: [], lvl: 0.6 }, input: { l: 0, r: 0, u: 0, d: 0, b: 0 } };
+  players[id] = { id, name: TRAINING ? 'Манекен' : 'Компьютер', char, score: 0, bot: { next: 0, plan: [], lvl: 0.6 }, input: { l: 0, r: 0, u: 0, d: 0, b: 0 } };
   queue.push(id);
-  io.emit('feed', `🤖 Компьютер (${CHARS[char].name}) вышел на бой`);
+  emit('feed', TRAINING ? `Тренировка: манекен ${CHARS[char].name}. T — режим манекена, Esc — выход` : `🤖 Компьютер (${CHARS[char].name}) вышел на бой`);
   startMatchIfPossible();
 }
 function removeBot(id) {
@@ -596,6 +602,12 @@ function botThink(p, t) {
   const B = p.bot || p.ai, o = opponentOf(p);
   if (!o || !match) return;
   const inp = p.input;
+  if (TRAINING && p.bot && (p.bot.mode || 'stand') !== 'fight') {   // манекен
+    const md = p.bot.mode || 'stand';
+    inp.l = inp.r = inp.u = 0; inp.b = md === 'block' || md === 'crouch' ? 1 : 0; inp.d = md === 'crouch' ? 1 : 0;
+    if (md === 'jump') inp.u = Math.floor(t / 900) % 2;
+    return;
+  }
   const setDir = (dir) => { inp.l = dir < 0 ? 1 : 0; inp.r = dir > 0 ? 1 : 0; };
   if (t < B.next) return;
   B.next = t + 70 + Math.random() * 90;
@@ -658,7 +670,7 @@ function botThink(p, t) {
 }
 
 let last = now(), tickN = 0;
-setInterval(() => {
+interval = setInterval(() => {
   const t = now();
   const dt = Math.min((t - last) / 1000, 0.05);
   last = t;
@@ -668,6 +680,7 @@ setInterval(() => {
     const [a, b] = fighters.map(id => players[id]);
     if (!a || !b) return;
     for (const p of [a, b]) if (p.bot || p.ai) botThink(p, t);
+    if (TRAINING) for (const p of [a, b]) { if (t - (p.lastHitT || 0) > 1800 && p.hp < MAX_HP) p.hp = MAX_HP; if (!p.bot) p.meter = 100; }
     if (t < match.freezeUntil) {
       // стоп-кадр удара
       freezeShift(a, dt * 1000); freezeShift(b, dt * 1000);
@@ -684,7 +697,7 @@ setInterval(() => {
     } else {
       if (match.phase === 'intro' && t >= match.phaseUntil) match.phase = 'fight';
       if (match.phase === 'fight') {
-        match.timer -= dt;
+        if (!TRAINING) match.timer -= dt;
         if (match.timer <= 0) {
           match.timer = 0;
           const w = a.hp === b.hp ? (Math.random() < 0.5 ? a : b) : (a.hp > b.hp ? a : b);
@@ -716,10 +729,10 @@ setInterval(() => {
       stun: t < p.stunUntil, bst: t < p.blockUntil, down: t < p.downUntil, air: p.airHit, dead: p.dead, dizzy: p.dizzy,
       crouch: p.crouch, block: p.blocking, vx: Math.round(p.vx), vy: Math.round(p.vy), dash: t < p.dash ? p.dashDir * p.facing : 0,
       cd1: Math.max(0, p.cd1 - t), cd2: Math.max(0, p.cd2 - t), cd3: CHARS[p.char].s3 ? Math.max(0, p.cd3 - t) : -1, hidden: !!p.hidden, meter: Math.round(p.meter),
-      fb: !p.fbUsed && p.hp <= FB_HP && t >= p.fbCd && !p.dead && match && match.phase === 'fight', combo: p.combo, react: p.react, rt: t - p.reactT, bot: !!p.bot,
+      fb: (TRAINING || (!p.fbUsed && p.hp <= FB_HP)) && t >= p.fbCd && !p.dead && match && match.phase === 'fight', combo: p.combo, react: p.react, rt: t - p.reactT, bot: !!p.bot,
       leap: p.leaping, inv: t < p.invulnUntil,
     }));
-    io.emit('state', {
+    emit('state', {
       phase: match ? match.phase : 'waiting', round: match ? match.round : 0,
       timer: match ? Math.ceil(match.timer) : 0, fighters: fs,
       queue: queue.map(id => players[id] && { id, name: players[id].name, char: players[id].char, score: players[id].score || 0, bot: !!players[id].bot }).filter(Boolean),
@@ -733,10 +746,9 @@ setInterval(() => {
 }, 1000 / TICK);
 
 // ---------- Подключения ----------
-io.on('connection', (socket) => {
-  socket.emit('chars', CHARS);
-
-  socket.on('join', (data) => {
+function destroy() { clearInterval(interval); rooms.delete(roomName); }
+function attach(socket, data) {
+  {
     if (players[socket.id]) return;
     const name = String((data && data.name) || 'Боец').trim().slice(0, 14) || 'Боец';
     const char = data && CHARS[data.char] ? data.char : 'ded';
@@ -744,11 +756,12 @@ io.on('connection', (socket) => {
     if (process.env.TEST_AI) players[socket.id].ai = { next: 0, plan: [], lvl: 0.6 };
     queue.push(socket.id);
     socket.emit('welcome', { id: socket.id });
-    io.emit('feed', `${name} (${CHARS[char].name}) в очереди на бой`);
+    emit('feed', `${name} (${CHARS[char].name}) в очереди на бой`);
     const humans = queue.filter(id => !players[id].bot).length;
-    if (data && data.vsBot && humans === 1 && !queue.some(id => players[id].bot)) addBot();
+    if (TRAINING) addBot();
+    else if (data && data.vsBot && humans === 1 && !queue.some(id => players[id].bot)) addBot();
     startMatchIfPossible();
-  });
+  }
 
   socket.on('bot', () => {
     const p = players[socket.id];
@@ -782,7 +795,7 @@ io.on('connection', (socket) => {
           && !busy(p, t) && grounded(p) && t >= p.dash) {
         p.dash = t + (k === '6' ? 230 : 260); p.dashDir = k === '6' ? f : -f;
         if (k === '4') p.invulnUntil = t + 140;
-        io.emit('dash', { id: p.id, dir: k === '6' ? 1 : -1 });
+        emit('dash', { id: p.id, dir: k === '6' ? 1 : -1 });
       }
       p.dirHist.push({ k, t });
       if (p.dirHist.length > 8) p.dirHist.shift();
@@ -795,17 +808,27 @@ io.on('connection', (socket) => {
     onAttack(p, btn === 's' ? 's1' : btn, now());
   });
 
+  socket.on('tmode', () => {   // режим манекена в тренировке
+    if (!TRAINING) return;
+    const d = fighters.map(id => players[id]).find(p => p && p.bot);
+    if (!d) return;
+    const modes = ['stand', 'block', 'crouch', 'jump', 'fight'];
+    d.bot.mode = modes[(modes.indexOf(d.bot.mode || 'stand') + 1) % modes.length];
+    socket.emit('feed', 'Манекен: ' + { stand: 'стоит', block: 'блокирует стоя', crouch: 'блокирует сидя', jump: 'прыгает', fight: 'дерётся' }[d.bot.mode]);
+  });
+
   socket.on('disconnect', () => {
+    if (TRAINING) { destroy(); return; }
     const p = players[socket.id];
     if (!p) return;
-    io.emit('feed', `${p.name} ушёл`);
+    emit('feed', `${p.name} ушёл`);
     queue = queue.filter(id => id !== socket.id);
     const humansLeft = queue.filter(id => players[id] && !players[id].bot).length;
     if (fighters.includes(socket.id) && match) {
       const other = fighters.find(id => id !== socket.id);
       delete players[socket.id];
       if (other && players[other] && !players[other].bot) {
-        io.emit('announce', { text: `${players[other].name} ПОБЕДИЛ`, sub: 'соперник сбежал', say: 'Соперник сбежал', kind: 'win' });
+        emit('announce', { text: `${players[other].name} ПОБЕДИЛ`, sub: 'соперник сбежал', say: 'Соперник сбежал', kind: 'win' });
         players[other].score = (players[other].score || 0) + 1;
       }
       match = null; fighters = []; projectiles = [];
@@ -815,6 +838,21 @@ io.on('connection', (socket) => {
     }
     delete players[socket.id];
     if (humansLeft === 0) for (const id of queue.filter(id => players[id] && players[id].bot)) removeBot(id);
+  });
+}
+return { name: roomName, attach, setTick: (iv) => interval = iv };
+}
+
+const rooms = new Map();
+const mainRoom = createRoom('main');
+rooms.set('main', mainRoom);
+io.on('connection', (socket) => {
+  socket.emit('chars', CHARS);
+  socket.once('join', (data) => {
+    let room = mainRoom;
+    if (data && data.mode === 'training') { room = createRoom('tr_' + socket.id, { training: true }); rooms.set(room.name, room); }
+    socket.join(room.name);
+    room.attach(socket, data);
   });
 });
 
