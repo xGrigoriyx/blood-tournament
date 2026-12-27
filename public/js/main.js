@@ -42,6 +42,7 @@ function resize() {
 addEventListener('resize', resize); resize();
 const arena = buildArena(scene);
 const fx = new FX(scene);
+const fill = new THREE.PointLight('#ffe6d2', 3, 14, 1.2); scene.add(fill);   // мягкий свет от камеры на лица
 
 // ================= Сеть и состояние =================
 const socket = io();
@@ -407,8 +408,7 @@ function fatalityFrame(t, dt) {
       fx.gib(hp, LOOKS[V.char].body, 4);
       const head = new THREE.Group();
       head.add(new THREE.Mesh(new THREE.SphereGeometry(0.12, 16, 12), new THREE.MeshStandardMaterial({ color: LOOKS[V.char].skin, roughness: 0.6 })));
-      const face = V.rig.sticker.clone(); face.position.set(0, 0, 0.02); face.quaternion.identity(); face.scale.setScalar(0.95);
-      head.add(face);
+      if (V.char !== 'frog') { const face = new THREE.Mesh(new THREE.CircleGeometry(0.1, 24), new THREE.MeshStandardMaterial({ map: new THREE.TextureLoader().load('/faces/' + V.char + '.jpg') })); face.position.z = 0.115; head.add(face); }
       fx.addGib(head, hp, 1, new THREE.Vector3(dirx * 1.5, 5.5, 0.6));
       sfx('splat'); play('death1', 1.1, 1); shake = 0.2;
     });
@@ -557,7 +557,7 @@ function updateCamera(dt, t) {
   if (c) { pos = c.pos; look = c.look; cut = c.cut; kk = 10; }
   else if (fz) { pos = fz.pos; look = fz.look; kk = 3; }
   else if ($('lobby').style.display !== 'none' && previewRig) {
-    pos = new THREE.Vector3(0.75, 1.3, 4.3); look = new THREE.Vector3(1.55, 1.0, 1.5); kk = 4;
+    pos = new THREE.Vector3(1.25, 1.5, 3.0); look = new THREE.Vector3(2.15, 1.2, 0); kk = 4;
   } else if (S && S.fighters.length === 2 && F.size === 2) {
     const [a, b] = S.fighters.map(f => F.get(f.id));
     const mid = clamp((a.x + b.x) / 2, -3.3, 3.3), sep = Math.abs(a.x - b.x);
@@ -680,7 +680,7 @@ function updatePreview(dt, t) {
   }
   pose = P({}, pose); pose.hdy -= 0.5;
   approach(previewRig.cur, pose, 1 - Math.exp(-25 * dt));
-  previewRig.rig.apply(previewRig.cur, 2.0, 0, 0.75);
+  previewRig.rig.apply(previewRig.cur, 2.0, 0, 0.3);
 }
 function startGame(vsBot) {
   const name = $('name').value || 'Боец';
@@ -760,6 +760,7 @@ function frame() {
   whiteLevel = Math.max(0, whiteLevel - dt * 3);
   $('redflash').style.opacity = redFlashLevel;
   $('whiteflash').style.opacity = whiteLevel;
+  fill.position.copy(camera.position).add(new THREE.Vector3(0.3, 0.4, 0)); fill.intensity = $('lobby').style.display !== 'none' ? 7 : 3;
   arena.key.target.position.set(camLook.x, 0, 0); arena.key.position.set(camLook.x + 4, 9, 7);
   composer.render();
 }
