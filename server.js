@@ -76,11 +76,11 @@ const MOVES = {
   scream:  M({ st: 260, end: 620, cd: 2600 }),
   spit:    M({ st: 260, end: 600, cd: 2600 }),
   ball:    M({ st: 260, end: 600, cd: 2600 }),
-  laser:   M({ st: 220, end: 560, cd: 2600 }),
+  laser:   M({ st: 240, end: 620, cd: 3600 }),
   cheese:  M({ st: 240, end: 600, cd: 2600 }),
-  receipts:M({ st: 200, end: 560, cd: 2400 }),
+  receipts:M({ st: 220, end: 640, cd: 5500 }),
   rats:    M({ st: 200, end: 560, cd: 3200 }),
-  hat:     M({ st: 240, end: 600, cd: 3200 }),
+  hat:     M({ st: 260, end: 680, cd: 4500 }),
   tongue:  M({ st: 260, end: 700, cd: 2600 }),
   bite:    M({ st: 60, hits: [[60, 360, 12]], end: 560, rng: 75, lvl: 'mid', stun: 420, push: 220, vel: [60, 360, 1050], heal: 5, cd: 2600 }),
   teleport:M({ st: 200, end: 640, cd: 3200 }),
@@ -195,6 +195,7 @@ function startAction(p, type, t) {
 
 function canSpecial(p, which, t) {
   if (which === 3 && !CHARS[p.char].s3) return false;
+  if (t < (p.specLock || 0)) return false;
   return grounded(p) && t >= (which === 1 ? p.cd1 : which === 2 ? p.cd2 : p.cd3);
 }
 
@@ -275,6 +276,7 @@ function onAttack(p, btn, t) {
 function startSpecial(p, which, t) {
   const kind = which === 1 ? CHARS[p.char].s1 : which === 2 ? CHARS[p.char].s2 : CHARS[p.char].s3;
   startAction(p, kind, t);
+  p.specLock = t + 1100;
   if (which === 1) p.cd1 = t + MOVES[kind].cd; else if (which === 2) p.cd2 = t + MOVES[kind].cd; else p.cd3 = t + MOVES[kind].cd;
   io.emit('special', { id: p.id, kind });
 }
@@ -355,11 +357,11 @@ function fireProjectile(p, kind, t) {
   if (kind === 'bolt') projectiles.push({ id: projId++, owner: p.id, kind, x: p.x + f * 60, y: 130, vx: f * 950, vy: 0, dmg: 10, push: 180, w: 40, h: 30, born: t });
   else if (kind === 'scream') projectiles.push({ id: projId++, owner: p.id, kind, x: p.x + f * 60, y: 115, vx: f * 540, vy: 0, dmg: 8, push: 560, w: 60, h: 100, born: t });
   else if (kind === 'spit') projectiles.push({ id: projId++, owner: p.id, kind, x: p.x + f * 50, y: 155, vx: f * 580, vy: 520, grav: true, dmg: 9, push: 150, w: 28, h: 28, born: t });
-  else if (kind === 'receipts') for (const vy of [-120, 160, 420]) projectiles.push({ id: projId++, owner: p.id, kind: 'receipt', x: p.x + f * 55, y: 140, vx: f * (860 + Math.random() * 120), vy, grav: true, gk: 0.25, dmg: 4, push: 110, w: 30, h: 22, born: t });
+  else if (kind === 'receipts') for (const vy of [60, 360]) projectiles.push({ id: projId++, owner: p.id, kind: 'receipt', x: p.x + f * 55, y: 140, vx: f * (760 + Math.random() * 100), vy, grav: true, gk: 0.25, dmg: 3, push: 110, w: 30, h: 22, born: t });
   else if (kind === 'cheese') projectiles.push({ id: projId++, owner: p.id, kind, x: p.x + f * 50, y: 160, vx: f * 640, vy: 560, grav: true, dmg: 10, push: 180, w: 30, h: 26, born: t });
   else if (kind === 'rats') projectiles.push({ id: projId++, owner: p.id, kind, x: p.x + f * 60, y: 14, vx: f * 560, vy: 0, dmg: 9, push: 200, w: 70, h: 26, born: t, lvl: 'low', knock: true });
-  else if (kind === 'laser') projectiles.push({ id: projId++, owner: p.id, kind, x: p.x + f * 70, y: 140, vx: f * 1500, vy: 0, dmg: 9, push: 160, w: 60, h: 18, born: t });
-  else if (kind === 'hat') projectiles.push({ id: projId++, owner: p.id, kind, x: p.x + f * 50, y: 150, vx: f * 820, vy: 0, dmg: 10, push: 220, w: 46, h: 30, born: t, boomer: true });
+  else if (kind === 'laser') projectiles.push({ id: projId++, owner: p.id, kind, x: p.x + f * 70, y: 140, vx: f * 1300, vy: 0, dmg: 7, push: 140, w: 60, h: 18, born: t });
+  else if (kind === 'hat') projectiles.push({ id: projId++, owner: p.id, kind, x: p.x + f * 50, y: 150, vx: f * 760, vy: 0, dmg: 7, push: 200, w: 46, h: 30, born: t, boomer: true });
   else if (kind === 'ball') projectiles.push({ id: projId++, owner: p.id, kind, x: p.x + f * 55, y: 40, vx: f * 780, vy: 650, grav: true, bounce: true, dmg: 11, push: 260, w: 34, h: 34, born: t });
 }
 
@@ -411,8 +413,7 @@ function updateAction(p, o, t) {
     case 'grab':
       if (el >= m.st && el <= m.st + m.ac && p.hitIdx === 0 && live && grounded(o) && !o.airHit && t >= o.downUntil && t >= o.invulnUntil
           && !['throw', 'thrown', 'fb'].includes(o.action) && Math.abs(o.x - p.x) < 95) {
-        p.hitIdx = 1;
-        p.action = 'throw'; p.actionT = t; o.action = 'thrown'; o.actionT = t;
+        p.action = 'throw'; p.actionT = t; p.hitIdx = 0; o.action = 'thrown'; o.actionT = t;
         o.vx = 0; p.vx = 0; o.blocking = false; o.combo = 0; o.stunUntil = 0;
         io.emit('throw', { id: p.id, victim: o.id });
       }
