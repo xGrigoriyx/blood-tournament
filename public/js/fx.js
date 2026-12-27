@@ -60,7 +60,7 @@ export class FX {
     this.bp = []; for (let i = 0; i < this.NB; i++) this.bp.push({ life: 0, p: new THREE.Vector3(), v: new THREE.Vector3(), s: 1 });
     this.bi = 0;
     // ---- лужи ----
-    this.ND = 260;
+    this.ND = 420;
     const dg = new THREE.PlaneGeometry(2.2, 2.2); dg.rotateX(-Math.PI / 2);
     this.decals = new THREE.InstancedMesh(dg, new THREE.MeshStandardMaterial({ color: '#5a0000', map: splatTexture(), roughness: 0.12, metalness: 0.25, transparent: true, alphaTest: 0.25, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }), this.ND);
     this.decals.frustumCulled = false; this.decals.receiveShadow = true;
@@ -142,7 +142,7 @@ export class FX {
 
   // кровь: точка, направление, количество, сила
   bleed(pos, dir, n = 20, speed = 3, spread = 0.7) {
-    this.mist(pos, Math.min(8, 2 + Math.floor(n / 10)), '#5a0000', 0.35 + n * 0.006);
+    this.mist(pos, Math.min(5, 1 + Math.floor(n / 25)), '#5a0000', Math.min(0.55, 0.3 + n * 0.003));
     for (let i = 0; i < n; i++) {
       const b = this.bp[this.bi]; this.bi = (this.bi + 1) % this.NB;
       b.life = 3; b.p.copy(pos).add(_p.set(rnd(-0.05, 0.05), rnd(-0.05, 0.05), rnd(-0.05, 0.05)));
@@ -431,11 +431,11 @@ export class FX {
         b.p.addScaledVector(b.v, dt);
         if (b.p.y <= 0.01) {
           b.life = 0;
-          if (Math.random() < 0.35) this.decal(b.p.x, b.p.z, rnd(0.04, 0.16) * b.s);
+          if (Math.random() < 0.6) this.decal(b.p.x, b.p.z, rnd(0.05, 0.2) * b.s);
         }
         const sc = b.life > 0 ? b.s : 0;
         _q.identity();
-        const stretch = Math.min(2.5, 1 + b.v.length() * 0.25);
+        const stretch = Math.min(2.0, 1 + b.v.length() * 0.18);
         _m.compose(b.p, _q.setFromUnitVectors(_s.set(0, 1, 0), _p.copy(b.v).normalize()), new THREE.Vector3(sc, sc * stretch, sc));
         this.blood.setMatrixAt(i, _m);
       } else if (b.s !== 0) {

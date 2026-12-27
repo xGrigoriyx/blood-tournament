@@ -183,7 +183,7 @@ export function buildArena(scene) {
 
   // пол
   const floorTex = canvasTex(1024, 1024, stoneFloor, [6, 3]);
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(60, 30), new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.82, metalness: 0.05, color: '#bbaaa2' }));
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(60, 30), new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.5, metalness: 0.15, color: '#bbaaa2' }));
   floor.rotation.x = -Math.PI / 2; floor.position.z = -6; floor.receiveShadow = true;
   scene.add(floor);
   const em = new THREE.Mesh(new THREE.PlaneGeometry(6.5, 6.5), new THREE.MeshStandardMaterial({ map: canvasTex(1024, 1024, emblem), transparent: true, roughness: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 }));
@@ -294,7 +294,23 @@ export function buildArena(scene) {
   const embers = new THREE.Points(eg, new THREE.PointsMaterial({ map: glowTexture('255,120,50'), size: 0.12, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, color: '#ffa060' }));
   scene.add(embers);
 
+  // стелющийся туман у пола
+  const mistTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
+    for (let i = 0; i < 18; i++) { const x = 64 + rnd(-30, 30), y = 64 + rnd(-14, 14), r = rnd(18, 44); const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, 'rgba(255,255,255,0.18)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 128, 128); }
+    const t = new THREE.CanvasTexture(c); return t; })();
+  A.mist = [];
+  for (let i = 0; i < 16; i++) {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: mistTex, color: '#806070', transparent: true, opacity: 0.16, depthWrite: false }));
+    s.scale.set(rnd(4, 7), rnd(1.2, 2), 1); s.position.set(rnd(-12, 12), rnd(0.2, 0.6), rnd(-6, 1.5));
+    s.userData.v = rnd(0.1, 0.3) * (Math.random() < 0.5 ? 1 : -1); scene.add(s); A.mist.push(s);
+  }
+  // лучи лунного света
+  const shaftMat = new THREE.MeshBasicMaterial({ color: '#7a6aff', transparent: true, opacity: 0.02, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+  for (const [x, z, r] of [[-3.5, -4, 0.25], [2.5, -5, -0.2], [7, -3.5, 0.15]]) {
+    const cone = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 2.2, 12, 20, 1, true), shaftMat); cone.position.set(x, 6, z); cone.rotation.z = r; scene.add(cone);
+  }
   A.update = (t, dt) => {
+    for (const s of A.mist) { s.position.x += s.userData.v * dt; if (s.position.x > 13) s.position.x = -13; if (s.position.x < -13) s.position.x = 13; }
     for (const f of A.fires) {
       f.light.intensity = f.base * (0.8 + Math.sin(t * 13 + f.x) * 0.1 + Math.sin(t * 29 + f.z) * 0.1 + Math.random() * 0.1);
       for (const s of f.flames) {

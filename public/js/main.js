@@ -5,6 +5,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { loadBase, Rig, LOOKS, ballTexture } from './rig.js';
 import { POSE, P, seqPose, mirror, approach, clonePose, walkPose, KEYS } from './poses.js';
 import { buildArena } from './arena.js';
@@ -65,6 +66,7 @@ function resize() {
 }
 addEventListener('resize', resize); resize();
 const arena = buildArena(scene);
+{ const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; scene.environmentIntensity = 0.1; }
 const fx = new FX(scene);
 const fill = new THREE.PointLight('#ffe6d2', 3, 14, 1.2); scene.add(fill);   // мягкий свет от камеры на лица
 
@@ -227,12 +229,19 @@ function updateFighters(dt, t) {
     for (const [end, mid] of [['LeftHand', 'LeftForeArm'], ['RightHand', 'RightForeArm'], ['LeftFoot', 'LeftLeg'], ['RightFoot', 'RightLeg']]) {
       const a = rig.boneWorld(end, new THREE.Vector3()), b = rig.boneWorld(mid, new THREE.Vector3()).lerp(a, 0.45);
       const prev = rig._tr[end]; const spd = prev ? prev.distanceTo(a) / Math.max(dt, 0.001) : 0; rig._tr[end] = a;
-      const atk = f.act && f.act !== 'thrown' && f.act !== 'fatality' && !f.hidden;
+      const atk = f.act && !['thrown', 'fatality', 'jab', 'cross', 'kfin', 'knee', 'kick', 'kick2', 'spin', 'elbow', 'upper', 'sweep', 'rh', 'over', 'jpunch', 'jkick', 'grab', 'throw'].includes(f.act) && !f.hidden;
       fx.trail(f.id + end, a, b, tcol, atk && spd > 3.2);
     }
     if (sq) { rig.root.scale.set(rig.look.scale * sq[0], rig.look.scale * sq[1], rig.look.scale * sq[2]); rig.root.updateMatrixWorld(true); rig.updateExtras(); }
     rig.setVisible(!f.hidden && !hide);
     if (rig.hatMesh) rig.hatMesh.visible = !f.hidden && !hide && !(S.proj || []).some(p => p.k === 'hat' && p.o === f.id);
+    // лужа крови под поверженным, капли с раненого
+    if (f.dead && !f.air && !f.hidden && (!v.poolT || now() - v.poolT > 180) && (v.pools || 0) < 14) {
+      v.poolT = now(); v.pools = (v.pools || 0) + 1;
+      fx.decal(v.x - f.facing * rnd(0.5, 1.0), rnd(-0.25, 0.25), 0.12 + v.pools * 0.035);
+    }
+    if (!f.dead) v.pools = 0;
+    if (f.hp < 45 && !f.dead && !f.hidden && Math.random() < (45 - f.hp) / 45 * dt * 6) fx.bleed(bodyPoint(v, Math.random() < 0.5 ? 'Head' : 'Spine1'), new THREE.Vector3(0, -0.2, 0), 2, 0.4, 0.3);
     // вспышка при ударе / неуязвимость при вставании
     v.flash = Math.max(0, v.flash - dt * 6);
     rig.setFlash(v.flash * 0.07 + (f.inv && !f.down && !f.air && !f.dead ? (Math.sin(t * 30) * 0.5 + 0.5) * 0.15 : 0));
@@ -252,20 +261,28 @@ socket.on('hit', h => {
   const dirx = a ? Math.sign(v.x - a.x) || 1 : 1;
   const part = h.react === 'high' ? 'Head' : h.react === 'low' ? 'LeftLeg' : h.y > 150 ? 'Head' : 'Spine2';
   const pos = bodyPoint(v, part); pos.x -= dirx * 0.12; pos.z += 0.08;
+  const NORM = ['jab', 'cross', 'kfin', 'knee', 'kick', 'kick2', 'spin', 'elbow', 'upper', 'sweep', 'rh', 'over', 'jpunch', 'jkick', 'hit'];
+  const plain = NORM.includes(h.kind) && !h.ko;   // обычные удары — без спецэффектов
   if (h.blocked) {
-    fx.spark(pos, '#ffd070', 22, 5, 0.3, 6); fx.flash(pos, 0.5, '#ffe0a0');
-    fx.shock(pos, 0.5, '#9ad0ff', 0.2); fx.pulse(pos, '#80b0ff', 14); fx.streak(pos, '#bfe0ff', 10, 7, 0.2, 3, 0.06);
-    sfx('block'); shake = Math.max(shake, 0.04);
+    fx.spark(pos, '#ffd070', plain ? 8 : 18, 4, 0.25, 6);
+    if (!plain) { fx.shock(pos, 0.5, '#9ad0ff', 0.2); fx.pulse(pos, '#80b0ff', 12); }
+    sfx('block'); shake = Math.max(shake, 0.03);
     return;
   }
-  const n = Math.min(80, 6 + h.dmg * 3.2 * (h.heavy ? 1.4 : 1) + (h.ko ? 50 : 0));
-  fx.bleed(pos, new THREE.Vector3(dirx, 0.25, 0), n, h.heavy ? 3.6 : 2.6);
-  fx.flash(pos, h.heavy ? 0.9 : 0.55, h.kind === 'bolt' ? '#9ad0ff' : '#ffffff');
-  fx.shock(pos, h.heavy ? 1.1 : 0.6, h.heavy ? '#ffb060' : '#fff0c0', h.heavy ? 0.3 : 0.2);
-  fx.pulse(pos, h.heavy ? '#ff7030' : '#ffc080', h.heavy ? 40 : 18);
-  fx.streak(pos, '#ffcc66', h.heavy ? 34 : 16, h.heavy ? 10 : 7, 0.32, 5, 0.07); fx.streak(pos, '#ff3010', h.heavy ? 14 : 6, 6, 0.4, 7, 0.05);
-  if (h.heavy) { fx.shock(pos, 1.6, '#ff6040', 0.4); PF.chroma = Math.max(PF.chroma, 0.016); PF.zoom = Math.max(PF.zoom, 0.6); PF.fov = Math.max(PF.fov, 1.8); }
-  else PF.chroma = Math.max(PF.chroma, 0.005);
+  // больше крови
+  const n = Math.min(140, 14 + h.dmg * 5 * (h.heavy ? 1.5 : 1) + (h.ko ? 80 : 0));
+  fx.bleed(pos, new THREE.Vector3(dirx, 0.3, 0), n, h.heavy ? 3.8 : 2.8);
+  if (h.heavy) fx.bleed(pos, new THREE.Vector3(-dirx * 0.3, 0.8, 0), Math.floor(n * 0.4), 2.5, 1.0);
+  if (plain) {
+    fx.flash(pos, h.heavy ? 0.45 : 0.3, '#ffe8d0');
+  } else {
+    const col = { bolt: '#9ad0ff', scream: '#7dff9a', spit: '#9aff4a', ball: '#ffffff', laser: '#ff3030', hat: '#ff6060', receipt: '#ffffff', cheese: '#ffd050', rats: '#c0a080', tongue: '#ff6a9a', whip: '#ff6a9a', bite: '#ff3030', claw: '#ff4020', whirl: '#7a5030', leap: '#9be04a', slide: '#ffffff', throw: '#ffb060', fb: '#ff2010' }[h.kind] || '#ffc080';
+    fx.flash(pos, 1.0, col);
+    fx.shock(pos, 1.4, col, 0.35); fx.shock(pos, 0.7, '#ffffff', 0.2);
+    fx.pulse(pos, col, 45);
+    fx.streak(pos, col, 30, 9, 0.35, 4, 0.07); fx.streak(pos, '#ffffff', 12, 7, 0.25, 3, 0.05);
+    PF.chroma = Math.max(PF.chroma, 0.018); PF.zoom = Math.max(PF.zoom, 0.7); PF.fov = Math.max(PF.fov, 2);
+  }
   v.flash = 1;
   play('hit', h.heavy ? 0.85 : 1.05, h.heavy ? 1 : 0.8);
   sfx(h.heavy ? 'crack' : 'punch');
@@ -297,6 +314,14 @@ function showCombo(by, n, dmg) {
 socket.on('combo', c => smallText(c.name + '!', '#ff7a3a'));
 socket.on('special', d => {
   const v = view(d.id); if (!v) return;
+  {   // аура при спецприёме
+    const col = (CHARS[v.char] && CHARS[v.char].color) || '#ffffff';
+    const c = bodyPoint(v, 'Spine1');
+    fx.ring(new THREE.Vector3(v.x, 0.05, 0), col, 'y', 1.6, 0.45, 0.04);
+    fx.streak(c, col, 24, 4, 0.45, -2, 0.06);
+    fx.pulse(c, col, 30);
+    for (let i = 0; i < 14; i++) fx.glowAt(new THREE.Vector3(v.x + rnd(-0.35, 0.35), rnd(0, 1.8), rnd(-0.2, 0.2)), col, 0.6, new THREE.Vector3(0, rnd(1, 2.5), 0));
+  }
   const map = { bolt: 'bolt', scream: 'scream', spit: 'spit', ball: 'ball', bite: 'bite', teleport: 'teleport', claw: 'whooshBig', whirl: 'whooshBig', leap: 'whooshBig', whip: 'tongue', slide: 'dash', tongue: 'tongue', laser: 'laser', hat: 'whooshBig', cheese: 'whoosh', rats: 'squeak', receipts: 'print' };
   setTimeout(() => sfx(map[d.kind] || 'whoosh'), ['bolt', 'ball', 'laser', 'hat', 'cheese', 'rats', 'receipts'].includes(d.kind) ? 200 : 30);
   if (d.kind === 'bolt') {
