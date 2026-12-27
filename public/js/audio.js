@@ -13,7 +13,7 @@ export function initAudio() {
   for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3); }
   Snd.verb = actx.createConvolver(); Snd.verb.buffer = ir;
   const vg = actx.createGain(); vg.gain.value = 0.25; Snd.verb.connect(vg).connect(comp);
-  for (const n of ['hit', 'hurt1', 'hurt2', 'hurt3', 'hurt4', 'hurt5', 'hurt6', 'death1', 'death2'])
+  for (const n of ['hit', 'hurt1', 'hurt2', 'hurt3', 'hurt4', 'hurt5', 'hurt6', 'death1', 'death2', 'fire'])
     fetch('/sounds/' + n + '.mp3').then(r => r.arrayBuffer()).then(d => actx.decodeAudioData(d)).then(b => Snd.bufs[n] = b).catch(() => {});
   startMusic();
 }
