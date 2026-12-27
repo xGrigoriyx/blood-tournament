@@ -1,0 +1,325 @@
+// Арена «Кровавый двор»: каменный двор храма ночью, жаровни, монахи, луна, горы
+import * as THREE from 'three';
+
+function canvasTex(w, h, draw, repeat) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(repeat[0], repeat[1]); }
+  return t;
+}
+const rnd = (a, b) => a + Math.random() * (b - a);
+
+export function glowTexture(color = '255,200,120') {
+  return canvasTex(128, 128, (g) => {
+    const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+    gr.addColorStop(0, `rgba(${color},1)`); gr.addColorStop(0.25, `rgba(${color},0.55)`); gr.addColorStop(1, `rgba(${color},0)`);
+    g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+  });
+}
+
+function stoneFloor(g, w, h) {
+  g.fillStyle = '#3b3431'; g.fillRect(0, 0, w, h);
+  const tile = w / 4;
+  for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
+    const off = (y % 2) * tile / 2;
+    const l = rnd(38, 62) | 0;
+    g.fillStyle = `rgb(${l + 6},${l},${l - 4})`;
+    g.fillRect(x * tile + off + 3, y * tile + 3, tile - 6, tile - 6);
+    if (off) g.fillRect(off - tile + 3 + x * 0, y * tile + 3, 0, 0);
+    // зернистость
+    for (let i = 0; i < 260; i++) {
+      const k = rnd(-14, 14) | 0;
+      g.fillStyle = `rgba(${k > 0 ? 255 : 0},${k > 0 ? 240 : 0},${k > 0 ? 220 : 0},${Math.abs(k) / 120})`;
+      g.fillRect(x * tile + off + rnd(4, tile - 8), y * tile + rnd(4, tile - 8), rnd(2, 9), rnd(2, 9));
+    }
+    // трещины
+    g.strokeStyle = 'rgba(15,10,8,0.7)'; g.lineWidth = 1.5;
+    if (Math.random() < 0.6) {
+      g.beginPath(); let px = x * tile + off + rnd(10, tile - 10), py = y * tile + rnd(10, tile - 10); g.moveTo(px, py);
+      for (let i = 0; i < 6; i++) { px += rnd(-25, 25); py += rnd(-25, 25); g.lineTo(px, py); }
+      g.stroke();
+    }
+  }
+  // плиты со сдвигом заполняют крайний ряд
+  for (let y = 1; y < 4; y += 2) { const l = 46; g.fillStyle = `rgb(${l + 6},${l},${l - 4})`; g.fillRect(3, y * tile + 3, tile / 2 - 6, tile - 6); }
+  // старые пятна крови
+  for (let i = 0; i < 7; i++) {
+    const x = rnd(0, w), y = rnd(0, h), r = rnd(10, 45);
+    const gr = g.createRadialGradient(x, y, 0, x, y, r);
+    gr.addColorStop(0, 'rgba(70,4,4,0.75)'); gr.addColorStop(1, 'rgba(60,0,0,0)');
+    g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+  }
+}
+
+function wallTex(g, w, h) {
+  g.fillStyle = '#2a2422'; g.fillRect(0, 0, w, h);
+  const bh = h / 8;
+  for (let y = 0; y < 8; y++) {
+    const bw = w / 4, off = (y % 2) * bw / 2;
+    for (let x = -1; x < 5; x++) {
+      const l = rnd(30, 50) | 0;
+      g.fillStyle = `rgb(${l + 5},${l},${l - 3})`;
+      g.fillRect(x * bw + off + 2, y * bh + 2, bw - 4, bh - 4);
+      for (let i = 0; i < 40; i++) { g.fillStyle = `rgba(0,0,0,${rnd(0, 0.25)})`; g.fillRect(x * bw + off + rnd(0, bw), y * bh + rnd(0, bh), rnd(2, 8), rnd(2, 6)); }
+    }
+  }
+  // потёки
+  for (let i = 0; i < 6; i++) { g.fillStyle = 'rgba(10,0,0,0.35)'; g.fillRect(rnd(0, w), rnd(0, h * 0.4), rnd(3, 8), rnd(40, 160)); }
+}
+
+function emblem(g, w, h) {
+  const cx = w / 2, cy = h / 2;
+  g.clearRect(0, 0, w, h);
+  g.strokeStyle = 'rgba(150,20,10,0.75)'; g.lineWidth = 10;
+  g.beginPath(); g.arc(cx, cy, w * 0.46, 0, 7); g.stroke();
+  g.lineWidth = 4; g.beginPath(); g.arc(cx, cy, w * 0.4, 0, 7); g.stroke();
+  // руны по кругу
+  g.fillStyle = 'rgba(160,25,12,0.8)'; g.font = `bold ${w * 0.045}px serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  const runes = Array.from('ᚱᚢᚦᚨᚲᚷᚹᚺᚾᛁᛃᛇᛈᛉᛊᛏᛒᛖᛗᛚᛜᛞᛟ');
+  for (let i = 0; i < 24; i++) {
+    const a = i / 24 * Math.PI * 2;
+    g.save(); g.translate(cx + Math.cos(a) * w * 0.43, cy + Math.sin(a) * w * 0.43); g.rotate(a + Math.PI / 2); g.fillText(runes[i % runes.length], 0, 0); g.restore();
+  }
+  // череп в центре
+  g.fillStyle = 'rgba(140,20,10,0.7)';
+  g.beginPath(); g.ellipse(cx, cy - w * 0.05, w * 0.15, w * 0.14, 0, 0, 7); g.fill();
+  g.fillRect(cx - w * 0.08, cy + w * 0.05, w * 0.16, w * 0.09);
+  g.globalCompositeOperation = 'destination-out';
+  g.beginPath(); g.ellipse(cx - w * 0.06, cy - w * 0.05, w * 0.045, w * 0.05, 0, 0, 7); g.fill();
+  g.beginPath(); g.ellipse(cx + w * 0.06, cy - w * 0.05, w * 0.045, w * 0.05, 0, 0, 7); g.fill();
+  g.beginPath(); g.moveTo(cx, cy + 0.0); g.lineTo(cx - w * 0.02, cy + w * 0.04); g.lineTo(cx + w * 0.02, cy + w * 0.04); g.fill();
+  for (let i = -2; i <= 2; i++) g.fillRect(cx + i * w * 0.03 - 2, cy + w * 0.08, 4, w * 0.06);
+  g.globalCompositeOperation = 'source-over';
+  // мечи крест-накрест
+  g.strokeStyle = 'rgba(150,20,10,0.7)'; g.lineWidth = 8;
+  for (const s of [-1, 1]) { g.beginPath(); g.moveTo(cx - s * w * 0.32, cy - w * 0.32); g.lineTo(cx + s * w * 0.32, cy + w * 0.32); g.stroke(); }
+}
+
+function mountains(g, w, h, color, rough, pagodas) {
+  g.clearRect(0, 0, w, h);
+  g.fillStyle = color;
+  g.beginPath(); g.moveTo(0, h);
+  let y = h * 0.5;
+  const pts = [];
+  for (let x = 0; x <= w; x += 8) {
+    y += rnd(-rough, rough); y = Math.max(h * 0.12, Math.min(h * 0.85, y));
+    if (Math.random() < 0.02) y -= rough * 4;
+    pts.push([x, y]); g.lineTo(x, y);
+  }
+  g.lineTo(w, h); g.closePath(); g.fill();
+  if (pagodas) {
+    for (let i = 0; i < 3; i++) {
+      const p = pts[Math.floor(rnd(0.15, 0.85) * pts.length)];
+      const px = p[0], py = p[1] + 4;
+      for (let k = 0; k < 4; k++) {
+        const ww = 46 - k * 9, yy = py - k * 18;
+        g.beginPath(); g.moveTo(px - ww, yy); g.lineTo(px + ww, yy); g.lineTo(px + ww * 0.6, yy - 9); g.lineTo(px - ww * 0.6, yy - 9); g.fill();
+        g.fillRect(px - ww * 0.45, yy - 18, ww * 0.9, 10);
+      }
+      g.fillRect(px - 2, py - 92, 4, 18);
+      // огонёк в окне
+      g.fillStyle = 'rgba(255,140,60,0.9)'; g.fillRect(px - 3, py - 14, 6, 6); g.fillStyle = color;
+    }
+  }
+}
+
+function banner(g, w, h, color) {
+  g.fillStyle = color; g.fillRect(0, 0, w, h);
+  g.fillStyle = 'rgba(0,0,0,0.25)'; for (let i = 0; i < 40; i++) g.fillRect(rnd(0, w), 0, 1, h);
+  g.strokeStyle = '#d4a017'; g.lineWidth = 6; g.strokeRect(10, 10, w - 20, h - 20);
+  // символ — свой знак турнира
+  g.fillStyle = '#d4a017';
+  const cx = w / 2, cy = h * 0.4;
+  g.beginPath(); g.arc(cx, cy, w * 0.28, 0, 7); g.lineWidth = 8; g.stroke();
+  g.beginPath(); g.moveTo(cx, cy - w * 0.24); g.lineTo(cx + w * 0.08, cy); g.lineTo(cx, cy + w * 0.24); g.lineTo(cx - w * 0.08, cy); g.closePath(); g.fill();
+  g.font = `bold ${w * 0.18}px serif`; g.textAlign = 'center';
+  g.fillText('血', cx, h * 0.78);
+  // рваный низ
+  g.globalCompositeOperation = 'destination-out';
+  g.beginPath(); g.moveTo(0, h); for (let x = 0; x <= w; x += w / 6) g.lineTo(x, h - (x / (w / 6)) % 2 * 40); g.lineTo(w, h); g.fill();
+  g.globalCompositeOperation = 'source-over';
+}
+
+export function buildArena(scene) {
+  const A = { fires: [], monks: [], banners: [], embers: null, update: null };
+  scene.background = new THREE.Color('#090306');
+  scene.fog = new THREE.FogExp2('#1a0708', 0.022);
+
+  // небо
+  const skyMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, fog: false,
+    uniforms: { top: { value: new THREE.Color('#05020a') }, mid: { value: new THREE.Color('#2a0612') }, bot: { value: new THREE.Color('#7a1a10') } },
+    vertexShader: 'varying vec3 vp; void main(){ vp = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+    fragmentShader: 'uniform vec3 top; uniform vec3 mid; uniform vec3 bot; varying vec3 vp; void main(){ float h = vp.y; vec3 c = h > 0.12 ? mix(mid, top, smoothstep(0.12, 0.6, h)) : mix(bot, mid, smoothstep(-0.05, 0.12, h)); gl_FragColor = vec4(c, 1.0); }',
+  });
+  scene.add(new THREE.Mesh(new THREE.SphereGeometry(180, 32, 16), skyMat));
+  // звёзды
+  const sg = new THREE.BufferGeometry(), sp = [];
+  for (let i = 0; i < 600; i++) { const a = rnd(0, Math.PI * 2), e = rnd(0.15, 1.3); sp.push(Math.cos(a) * Math.cos(e) * 170, Math.sin(e) * 170, Math.sin(a) * Math.cos(e) * 170); }
+  sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
+  scene.add(new THREE.Points(sg, new THREE.PointsMaterial({ color: '#ffdede', size: 0.5, fog: false, transparent: true, opacity: 0.7 })));
+  // луна
+  const moonTex = canvasTex(256, 256, (g) => {
+    const gr = g.createRadialGradient(128, 128, 0, 128, 128, 128);
+    gr.addColorStop(0, '#fff1e0'); gr.addColorStop(0.36, '#f5d6c0'); gr.addColorStop(0.42, 'rgba(255,120,90,0.45)'); gr.addColorStop(1, 'rgba(255,60,40,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, 256, 256);
+    g.fillStyle = 'rgba(160,110,100,0.35)';
+    for (const [x, y, r] of [[105, 110, 14], [150, 140, 20], [120, 160, 9], [140, 95, 8]]) { g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); }
+  });
+  const moon = new THREE.Sprite(new THREE.SpriteMaterial({ map: moonTex, fog: false, depthWrite: false, color: '#ffe0d0' }));
+  moon.position.set(-22, 30, -120); moon.scale.set(42, 42, 1);
+  scene.add(moon);
+
+  // горы
+  for (const [z, col, rough, scale, y, pag] of [[-150, '#1a0710', 10, 340, 18, false], [-95, '#120508', 7, 230, 8, true], [-60, '#0c0405', 5, 140, 2, false]]) {
+    const tex = canvasTex(1024, 256, (g, w, h) => mountains(g, w, h, col, rough, pag));
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(scale, scale / 4), new THREE.MeshBasicMaterial({ map: tex, transparent: true, fog: true, depthWrite: false }));
+    m.position.set(0, y + scale / 8 - 6, z);
+    scene.add(m);
+  }
+
+  // пол
+  const floorTex = canvasTex(1024, 1024, stoneFloor, [6, 3]);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(60, 30), new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.82, metalness: 0.05, color: '#bbaaa2' }));
+  floor.rotation.x = -Math.PI / 2; floor.position.z = -6; floor.receiveShadow = true;
+  scene.add(floor);
+  const em = new THREE.Mesh(new THREE.PlaneGeometry(6.5, 6.5), new THREE.MeshStandardMaterial({ map: canvasTex(1024, 1024, emblem), transparent: true, roughness: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 }));
+  em.rotation.x = -Math.PI / 2; em.position.set(0, 0.003, -0.4); em.receiveShadow = true;
+  scene.add(em);
+
+  // задняя стена храма
+  const wallMat = new THREE.MeshStandardMaterial({ map: canvasTex(512, 512, wallTex, [8, 2]), roughness: 0.9, color: '#a09088' });
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(60, 9, 1.2), wallMat);
+  wall.position.set(0, 4.5, -9); wall.receiveShadow = true; scene.add(wall);
+  // карниз и крыша
+  const roofMat = new THREE.MeshStandardMaterial({ color: '#2b0d0d', roughness: 0.7 });
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(62, 0.5, 3), roofMat); roof.position.set(0, 9.2, -8.6); scene.add(roof);
+  for (const s of [-1, 1]) { const r2 = new THREE.Mesh(new THREE.BoxGeometry(31, 0.3, 2.2), roofMat); r2.position.set(s * 15.5, 9.6, -8.6); r2.rotation.z = s * -0.04; scene.add(r2); }
+  // ворота
+  const gate = new THREE.Group();
+  const doorMat = new THREE.MeshStandardMaterial({ color: '#3a1d10', roughness: 0.8 });
+  for (const s of [-1, 1]) {
+    const d = new THREE.Mesh(new THREE.BoxGeometry(2.1, 5.4, 0.25), doorMat); d.position.set(s * 1.08, 2.7, 0); gate.add(d);
+    for (let r = 0; r < 5; r++) for (let c = 0; c < 3; c++) {
+      const stud = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6), new THREE.MeshStandardMaterial({ color: '#888', metalness: 0.9, roughness: 0.3 }));
+      stud.position.set(s * (0.45 + c * 0.6), 0.8 + r * 1.0, 0.14); gate.add(stud);
+    }
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.03, 8, 16), new THREE.MeshStandardMaterial({ color: '#b08a3a', metalness: 0.9, roughness: 0.3 }));
+    ring.position.set(s * 0.35, 2.6, 0.16); gate.add(ring);
+  }
+  const arch = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.8, 0.6), roofMat); arch.position.set(0, 5.8, 0.1); gate.add(arch);
+  gate.position.set(0, 0, -8.3); scene.add(gate);
+  const gateLight = new THREE.PointLight('#ff3010', 6, 8, 2); gateLight.position.set(0, 3, -7.2); scene.add(gateLight);
+
+  // колонны
+  const colMat = new THREE.MeshStandardMaterial({ color: '#5a4e48', roughness: 0.85, map: canvasTex(256, 256, wallTex, [1, 3]) });
+  const capMat = new THREE.MeshStandardMaterial({ color: '#3a2a26', roughness: 0.7 });
+  const colX = [-14, -9.5, -5, 5, 9.5, 14];
+  for (const x of colX) {
+    const c = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.52, 7.5, 16), colMat); c.position.set(x, 3.75, -6.2); c.castShadow = true; c.receiveShadow = true; scene.add(c);
+    const b = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.5, 1.3), capMat); b.position.set(x, 0.25, -6.2); scene.add(b);
+    const t = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.4, 1.3), capMat); t.position.set(x, 7.6, -6.2); scene.add(t);
+  }
+  // знамёна между колоннами
+  for (const [x, col] of [[-7.25, '#7a0d0d'], [7.25, '#7a0d0d'], [-11.75, '#3a0a3a'], [11.75, '#3a0a3a']]) {
+    const geo = new THREE.PlaneGeometry(2.2, 5, 8, 12);
+    const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: canvasTex(256, 512, (g, w, h) => banner(g, w, h, col)), side: THREE.DoubleSide, transparent: true, roughness: 0.9 }));
+    m.position.set(x, 4.6, -6.6); scene.add(m);
+    A.banners.push({ m, base: geo.attributes.position.array.slice(), ph: rnd(0, 6) });
+  }
+
+  // жаровни с огнём
+  const fireTex = glowTexture('255,150,60');
+  const bowlMat = new THREE.MeshStandardMaterial({ color: '#2a2a2a', metalness: 0.7, roughness: 0.4 });
+  for (const [x, z] of [[-6.6, -3.8], [6.6, -3.8], [-11, -2.5], [11, -2.5]]) {
+    const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.35, 1.3, 10), capMat); ped.position.set(x, 0.65, z); ped.castShadow = true; scene.add(ped);
+    const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.3, 0.4, 14), bowlMat); bowl.position.set(x, 1.5, z); scene.add(bowl);
+    const coals = new THREE.Mesh(new THREE.CircleGeometry(0.5, 14), new THREE.MeshBasicMaterial({ color: '#ff5a1a' })); coals.rotation.x = -Math.PI / 2; coals.position.set(x, 1.69, z); scene.add(coals);
+    const light = new THREE.PointLight('#ff7a30', 9, 11, 1.8); light.position.set(x, 2.4, z); scene.add(light);
+    const flames = [];
+    for (let i = 0; i < 14; i++) {
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: fireTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, color: i % 3 ? '#ff8a30' : '#ffd060' }));
+      s.userData = { ph: Math.random(), sp: rnd(0.8, 1.4), ox: rnd(-0.25, 0.25), oz: rnd(-0.25, 0.25) };
+      scene.add(s); flames.push(s);
+    }
+    A.fires.push({ x, z, light, flames, base: 9 });
+  }
+
+  // монахи-зрители в капюшонах
+  const robe = new THREE.MeshStandardMaterial({ color: '#2a0808', roughness: 0.95 });
+  const eyeMat = new THREE.MeshBasicMaterial({ color: '#ff3020' });
+  for (let i = 0; i < 12; i++) {
+    const x = (i < 6 ? -1 : 1) * (2.8 + (i % 6) * 2.05) + rnd(-0.3, 0.3);
+    if (colX.some(c => Math.abs(c - x) < 0.8)) continue;
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.ConeGeometry(0.55, 2.1, 10), robe); body.position.y = 1.05; body.castShadow = true; g.add(body);
+    const hood = new THREE.Mesh(new THREE.SphereGeometry(0.28, 12, 10), robe); hood.position.y = 2.1; hood.scale.set(1, 1.2, 1); g.add(hood);
+    const face = new THREE.Mesh(new THREE.CircleGeometry(0.18, 12), new THREE.MeshBasicMaterial({ color: '#000' })); face.position.set(0, 2.08, 0.25); g.add(face);
+    for (const s of [-1, 1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(0.025, 6, 4), eyeMat); e.position.set(s * 0.07, 2.12, 0.27); g.add(e); }
+    g.position.set(x, 0, -7.4 + rnd(-0.3, 0.3));
+    g.userData = { ph: rnd(0, 6) };
+    scene.add(g); A.monks.push(g);
+  }
+  // каменные стенки по краям сцены (о них бьётся мяч)
+  for (const s of [-1, 1]) {
+    const w2 = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.6, 7), wallMat); w2.position.set(s * 6.9, 0.8, -2.5); w2.castShadow = true; w2.receiveShadow = true; scene.add(w2);
+    for (let i = 0; i < 6; i++) {
+      const sp2 = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.5, 6), new THREE.MeshStandardMaterial({ color: '#9a9a9a', metalness: 0.9, roughness: 0.3 }));
+      sp2.position.set(s * 6.9, 1.85, -5.5 + i * 1.1); scene.add(sp2);
+    }
+    // черепа на стенке
+    const skull = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), new THREE.MeshStandardMaterial({ color: '#d8d0b8', roughness: 0.7 }));
+    skull.position.set(s * 6.9, 1.75, -0.2); scene.add(skull);
+  }
+
+  // свет
+  scene.add(new THREE.HemisphereLight('#7a5a7a', '#1a0a08', 0.75));
+  const key = new THREE.DirectionalLight('#ffd8b0', 2.4);
+  key.position.set(4, 9, 7); key.castShadow = true;
+  key.shadow.mapSize.set(2048, 2048);
+  const sc = key.shadow.camera; sc.left = -8; sc.right = 8; sc.top = 6; sc.bottom = -3; sc.near = 1; sc.far = 30;
+  key.shadow.bias = -0.0004; key.shadow.normalBias = 0.02;
+  scene.add(key); scene.add(key.target);
+  const rim = new THREE.DirectionalLight('#6a7cff', 2.2); rim.position.set(-4, 5, -8); scene.add(rim);
+  const rim2 = new THREE.DirectionalLight('#ff4a3a', 1.2); rim2.position.set(5, 3, -6); scene.add(rim2);
+  A.key = key;
+
+  // искры-угольки в воздухе
+  const N = 260, eg = new THREE.BufferGeometry(), ep = new Float32Array(N * 3), ev = [];
+  for (let i = 0; i < N; i++) { ep[i * 3] = rnd(-14, 14); ep[i * 3 + 1] = rnd(0, 9); ep[i * 3 + 2] = rnd(-8, 3); ev.push(rnd(0.2, 0.7)); }
+  eg.setAttribute('position', new THREE.BufferAttribute(ep, 3));
+  const embers = new THREE.Points(eg, new THREE.PointsMaterial({ map: glowTexture('255,120,50'), size: 0.12, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, color: '#ffa060' }));
+  scene.add(embers);
+
+  A.update = (t, dt) => {
+    for (const f of A.fires) {
+      f.light.intensity = f.base * (0.8 + Math.sin(t * 13 + f.x) * 0.1 + Math.sin(t * 29 + f.z) * 0.1 + Math.random() * 0.1);
+      for (const s of f.flames) {
+        const u = s.userData; const k = (t * u.sp + u.ph) % 1;
+        s.position.set(f.x + u.ox * (1 - k), 1.75 + k * 1.3, f.z + u.oz * (1 - k));
+        const sz = (1 - k) * 0.9 + 0.2; s.scale.set(sz, sz * 1.3, 1);
+        s.material.opacity = (1 - k) * 0.9;
+      }
+    }
+    for (const m of A.monks) m.rotation.z = Math.sin(t * 0.8 + m.userData.ph) * 0.03;
+    for (const b of A.banners) {
+      const pa = b.m.geometry.attributes.position;
+      for (let i = 0; i < pa.count; i++) {
+        const y = b.base[i * 3 + 1], x = b.base[i * 3];
+        pa.array[i * 3 + 2] = Math.sin(t * 1.7 + b.ph + x * 1.5 + y * 0.6) * 0.08 * (2.5 - y) / 5;
+      }
+      pa.needsUpdate = true;
+    }
+    const pa = embers.geometry.attributes.position;
+    for (let i = 0; i < N; i++) {
+      pa.array[i * 3 + 1] += ev[i] * dt;
+      pa.array[i * 3] += Math.sin(t + i) * 0.2 * dt;
+      if (pa.array[i * 3 + 1] > 9) { pa.array[i * 3 + 1] = 0; pa.array[i * 3] = rnd(-14, 14); }
+    }
+    pa.needsUpdate = true;
+  };
+  return A;
+}

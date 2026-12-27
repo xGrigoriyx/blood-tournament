@@ -1,0 +1,392 @@
+// Модель бойца со скелетом: клон Xbot, своя раскраска, наклейка-фото, аксессуары, IK-позы
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+
+let BASE = null;
+export async function loadBase() {
+  if (BASE) return BASE;
+  const g = await new GLTFLoader().loadAsync((window.MODEL || '/models/human.glb'));
+  BASE = g.scene;
+  return BASE;
+}
+
+const texLoader = new THREE.TextureLoader();
+const faceTex = {};
+export function faceTexture(c) {
+  if (!faceTex[c]) { faceTex[c] = texLoader.load('/faces/' + c + '.jpg'); faceTex[c].colorSpace = THREE.SRGBColorSpace; faceTex[c].anisotropy = 4; }
+  return faceTex[c];
+}
+
+const NAMES = ['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'LeftShoulder', 'LeftArm', 'LeftForeArm', 'LeftHand',
+  'RightShoulder', 'RightArm', 'RightForeArm', 'RightHand', 'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'LeftToeBase',
+  'RightUpLeg', 'RightLeg', 'RightFoot', 'RightToeBase'];
+
+const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion();
+const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3();
+const _e = new THREE.Euler();
+const Y_AXIS = new THREE.Vector3(0, 1, 0);
+
+function rotateWorld(bone, qW) {
+  bone.getWorldQuaternion(_q2);
+  bone.parent.getWorldQuaternion(_q3).invert();
+  bone.quaternion.copy(_q3.multiply(qW).multiply(_q2));
+  bone.updateMatrixWorld(true);
+}
+function setWorldQuat(bone, qW) {
+  bone.parent.getWorldQuaternion(_q3).invert();
+  bone.quaternion.copy(_q3.multiply(qW));
+  bone.updateMatrixWorld(true);
+}
+function aim(bone, child, desiredW) {
+  bone.getWorldPosition(_v);
+  child.getWorldPosition(_v2);
+  const cur = _v2.sub(_v).normalize();
+  const des = _v3.copy(desiredW).sub(_v).normalize();
+  _q.setFromUnitVectors(cur, des);
+  rotateWorld(bone, _q);
+}
+
+// ---------- Внешний вид бойцов ----------
+const LOOKS = {
+  ded:    { body: '#dfe8f4', pants: '#2f4f86', shoes: '#3a2a1a', hairC: '#eeeeee', skin: '#f0d0b8', scale: 0.98, beard: true, belt: '#2f8fe0' },
+  fang:   { body: '#b8281c', pants: '#151515', shoes: '#111111', hairC: '#140c0a', skin: '#e8c0a0', scale: 1.04, belt: '#e0b030' },
+  hair:   { body: '#2a9a50', pants: '#3a2a18', shoes: '#2a1a10', hairC: '#6a4520', skin: '#f0c8a8', scale: 1.0, belt: '#6a4520' },
+  frog:   { body: '#8040b0', pants: '#24142e', shoes: '#1a1a1a', hairC: '#2a1a10', skin: '#d8c0a0', scale: 0.97, belt: '#9be04a' },
+  tongue: { body: '#e8b400', pants: '#262018', shoes: '#3a1a10', hairC: '#3a2410', skin: '#e8c0a0', scale: 1.0, belt: '#c0392b' },
+  ball:   { body: '#f08cb8', pants: '#24263a', shoes: '#f4f4f4', hairC: '#c89858', skin: '#f0c8b0', scale: 1.0, fat: true, belt: '#222' },
+};
+// перекраска текстуры одежды в цвет бойца (сохраняет складки и детали)
+const tintCache = new Map();
+function tintTexture(tex, color, keepK = 0.25) {
+  if (!tex || !tex.image) return null;
+  const key = tex.uuid + color;
+  if (tintCache.has(key)) return tintCache.get(key);
+  const img = tex.image, w = img.width, h = img.height;
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+  const d = g.getImageData(0, 0, w, h), px = d.data;
+  const col = new THREE.Color(color); col.convertLinearToSRGB && 0;
+  const cr = parseInt(color.slice(1, 3), 16), cg = parseInt(color.slice(3, 5), 16), cb = parseInt(color.slice(5, 7), 16);
+  for (let i = 0; i < px.length; i += 4) {
+    const L = (px[i] * 0.3 + px[i + 1] * 0.59 + px[i + 2] * 0.11) / 255;
+    const k = Math.min(1.6, L * 1.9);
+    px[i] = Math.min(255, cr * k * (1 - keepK) + px[i] * keepK);
+    px[i + 1] = Math.min(255, cg * k * (1 - keepK) + px[i + 1] * keepK);
+    px[i + 2] = Math.min(255, cb * k * (1 - keepK) + px[i + 2] * keepK);
+  }
+  g.putImageData(d, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.flipY = tex.flipY; t.colorSpace = THREE.SRGBColorSpace; t.wrapS = tex.wrapS; t.wrapT = tex.wrapT; t.anisotropy = 4;
+  tintCache.set(key, t);
+  return t;
+}
+export { LOOKS };
+
+function stdMat(color, o = {}) { return new THREE.MeshStandardMaterial({ color, roughness: 0.5, metalness: 0.1, ...o }); }
+
+// футбольный мяч (текстура)
+let ballTex = null;
+export function ballTexture() {
+  if (ballTex) return ballTex;
+  const c = document.createElement('canvas'); c.width = 256; c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = '#f4f4f4'; g.fillRect(0, 0, 256, 128);
+  g.fillStyle = '#111';
+  const pent = (x, y, r) => { g.beginPath(); for (let i = 0; i < 5; i++) { const a = -Math.PI / 2 + i * Math.PI * 2 / 5; g.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r); } g.closePath(); g.fill(); };
+  for (const [x, y] of [[32, 64], [96, 30], [96, 98], [160, 64], [224, 30], [224, 98], [0, 20], [256, 20], [160, 0], [160, 128]]) pent(x, y, 16);
+  g.strokeStyle = '#333'; g.lineWidth = 2;
+  for (let i = 0; i < 9; i++) { g.beginPath(); g.moveTo(i * 32, 0); g.lineTo(i * 32 + 16, 128); g.stroke(); }
+  ballTex = new THREE.CanvasTexture(c); ballTex.colorSpace = THREE.SRGBColorSpace;
+  return ballTex;
+}
+
+export class Rig {
+  constructor(char, scene) {
+    this.char = char;
+    this.scene = scene;
+    const look = LOOKS[char] || LOOKS.ded;
+    this.look = look;
+    this.root = new THREE.Group();
+    this.model = SkeletonUtils.clone(BASE);
+    this.root.add(this.model);
+    this.root.scale.setScalar(look.scale);
+    this.bones = {};
+    this.model.traverse(o => {
+      if (o.isBone) this.bones[o.name.replace('mixamorig', '')] = o;
+    });
+    // материалы: кожа, одежда в цветах бойца
+    this.mats = [];
+    this.model.traverse(o => {
+      if (!o.isMesh) return;
+      o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false;
+      const n = o.name;
+      if (/Eye|Teeth/.test(n) || n === 'Wolf3D_Headwear' || o.material.name === 'Wolf3D_Headwear') { o.visible = false; return; }
+      if (/Beard/.test(n) && !look.beard) { o.visible = false; return; }
+      const src = o.material;
+      const m = src.clone();
+      const mn = src.name;
+      if (mn === 'Wolf3D_Outfit_Top') m.map = tintTexture(src.map, look.body, 0.15) || m.map;
+      else if (mn === 'Wolf3D_Outfit_Bottom') m.map = tintTexture(src.map, look.pants, 0.1) || m.map;
+      else if (mn === 'Wolf3D_Outfit_Footwear') m.map = tintTexture(src.map, look.shoes, 0.2) || m.map;
+      else if (mn === 'Wolf3D_Beard') m.map = tintTexture(src.map, look.hairC, 0.0) || m.map;
+      m.userData.base = m.color.clone();
+      o.material = m;
+      this.mats.push(m);
+    });
+    this.bodyMat = new THREE.MeshStandardMaterial({ color: look.body, roughness: 0.6 });   // для ошмётков и голов
+    // полный боец: шире туловище
+    if (look.fat) {
+      const sp = this.bones.Spine, s1 = this.bones.Spine1;
+      sp.scale.set(1.28, 1.0, 1.35);
+      for (const n of ['Neck', 'LeftShoulder', 'RightShoulder']) { const b = this.bones[n]; b.scale.set(1 / 1.28, 1, 1 / 1.35); }
+      const ul = this.bones.LeftUpLeg, ur = this.bones.RightUpLeg;
+      ul.scale.set(1.15, 1, 1.15); ur.scale.set(1.15, 1, 1.15);
+      this.bones.LeftLeg.scale.set(1 / 1.15, 1, 1 / 1.15); this.bones.RightLeg.scale.set(1 / 1.15, 1, 1 / 1.15);
+    }
+
+    // кулаки: сгибаем пальцы в позе покоя
+    this.model.updateMatrixWorld(true);
+    for (const side of ['Left', 'Right']) {
+      const sgn = side === 'Left' ? -1 : 1;
+      for (const f of ['Index', 'Middle', 'Ring', 'Pinky']) {
+        [1.2, 1.5, 1.0].forEach((ang, i) => {
+          const b = this.bones[side + 'Hand' + f + (i + 1)];
+          if (b) rotateWorld(b, _q.setFromAxisAngle(new THREE.Vector3(0, 0, 1), sgn * ang));
+        });
+      }
+      const th = this.bones[side + 'HandThumb2'];
+      if (th) rotateWorld(th, _q.setFromAxisAngle(new THREE.Vector3(0, 0, 1), sgn * 0.6));
+    }
+    // поза покоя
+    this.rest = {};
+    this.allBones = [];
+    this.model.traverse(o => { if (o.isBone) { this.allBones.push(o); o.userData.rq = o.quaternion.clone(); o.userData.rp = o.position.clone(); o.userData.rs = o.scale.clone(); } });
+    this.model.updateMatrixWorld(true);
+    const rw = {};
+    for (const n of NAMES) {
+      const b = this.bones[n];
+      const p = new THREE.Vector3(), q = new THREE.Quaternion();
+      b.getWorldPosition(p); b.getWorldQuaternion(q);
+      // корень в покое — масштаб look.scale, переводим в координаты корня
+      this.root.worldToLocal(p);
+      rw[n] = { p, q };
+    }
+    this.rw = rw;
+    const len = (a, b) => rw[a].p.distanceTo(rw[b].p);
+    this.L = {
+      arm: len('LeftArm', 'LeftForeArm'), fore: len('LeftForeArm', 'LeftHand'),
+      thigh: len('LeftUpLeg', 'LeftLeg'), shin: len('LeftLeg', 'LeftFoot'),
+    };
+    this.extras = [];
+    this.buildExtras(char);
+    scene.add(this.root);
+    this.flash = 0;
+    this.headScale = 1;
+    this.headless = false;
+  }
+
+  // аксессуар, который следует за костью (позиция задаётся в координатах корня покоя)
+  attach(boneName, mesh, offset = [0, 0, 0], opts = {}) {
+    const b = this.bones[boneName];
+    mesh.castShadow = opts.shadow !== false;
+    this.scene.add(mesh);
+    this.extras.push({ b, mesh, rq: this.rw[boneName] ? this.rw[boneName].q.clone() : (() => { const q = new THREE.Quaternion(); b.getWorldQuaternion(q); return q; })(), off: new THREE.Vector3(...offset), opts });
+    return mesh;
+  }
+
+  buildExtras(char) {
+    const look = this.look;
+    // наклейка-фото на лицо (слегка выпуклый круг + белая рамка)
+    const geo = new THREE.CircleGeometry(0.15, 40);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), y = pos.getY(i); pos.setZ(i, -(x * x + y * y) * 1.4); }
+    geo.computeVertexNormals();
+    const tex = faceTexture(char);
+    this.faceMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.65, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.22 });
+    const face = new THREE.Mesh(geo, this.faceMat);
+    const rimGeo = new THREE.CircleGeometry(0.162, 40);
+    const rp = rimGeo.attributes.position;
+    for (let i = 0; i < rp.count; i++) { const x = rp.getX(i), y = rp.getY(i); rp.setZ(i, -(x * x + y * y) * 1.4 - 0.004); }
+    const rim = new THREE.Mesh(rimGeo, stdMat('#ffffff', { roughness: 0.8 }));
+    const sticker = new THREE.Group(); sticker.add(rim); sticker.add(face);
+    this.sticker = this.attach('Head', sticker, [0, 0.085, 0.2]);
+
+    // волосы (своя причёска вместо шляпы модели)
+    const hm = stdMat(look.hairC, { roughness: 0.9 });
+    const capR = char === 'ball' ? 0.115 : 0.125;
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(capR, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.62), hm);
+    cap.scale.set(1, 0.95, 1.12);
+    const hairBase = new THREE.Group(); hairBase.add(cap); cap.position.set(0, 0.0, -0.015);
+    this.attach('Head', hairBase, [0, 0.13, -0.01]);
+    if (char === 'fang') {   // ирокез
+      for (let i = 0; i < 6; i++) { const sp = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.16, 6), hm); sp.position.set(0, 0.1, 0.08 - i * 0.045); sp.rotation.x = -0.4 - i * 0.15; hairBase.add(sp); }
+    }
+    if (char === 'ball') {   // короткая стрижка + очки на фото уже есть
+      cap.scale.set(1.02, 0.85, 1.1);
+    }
+
+    if (char === 'ded') {
+      // соломенная шляпа-конус
+      const hat = new THREE.Mesh(new THREE.ConeGeometry(0.36, 0.2, 24, 1, true), stdMat('#d9c27a', { roughness: 0.9, side: THREE.DoubleSide }));
+      const g = new THREE.Group(); g.add(hat); hat.position.y = 0.0;
+      this.attach('Head', g, [0, 0.27, -0.01]);
+    }
+    if (char === 'fang') {
+      for (const s of ['Left', 'Right']) {
+        const g = new THREE.Group();
+        for (let i = 0; i < 3; i++) {
+          const sp = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.16, 8), stdMat('#ddd', { metalness: 0.8, roughness: 0.25 }));
+          sp.position.set((i - 1) * 0.055, 0.07, 0); g.add(sp);
+        }
+        const pad = new THREE.Mesh(new THREE.SphereGeometry(0.09, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), stdMat('#222', { metalness: 0.6, roughness: 0.3 }));
+        g.add(pad);
+        const d = this.rw[s + 'Arm'].p.clone().sub(this.rw[s + 'Shoulder'].p); this.attach(s + 'Shoulder', g, [d.x * 1.1, d.y + 0.07, d.z]);
+      }
+    }
+    if (char === 'hair') {
+      const hair = new THREE.Group();
+      const hm = stdMat(look.hairC, { roughness: 0.95 });
+      for (let i = 0; i < 9; i++) {
+        const a = (i / 8 - 0.5) * 2.4;
+        const strand = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.55, 0.04), hm);
+        strand.position.set(Math.sin(a) * 0.12, -0.18, -Math.cos(a) * 0.1 - 0.02);
+        strand.rotation.set(-0.15, a * 0.3, Math.sin(a) * 0.15);
+        hair.add(strand);
+      }
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.135, 16, 10, 0, Math.PI * 2, 0, Math.PI / 1.8), hm);
+      cap.position.set(0, 0.04, -0.03); hair.add(cap);
+      this.hairG = hair;
+      this.attach('Head', hair, [0, 0.1, 0]);
+    }
+    if (char === 'frog') {
+      for (const s of [-1, 1]) {
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.05, 14, 10), stdMat('#f4f4d0', { roughness: 0.3 }));
+        const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.025, 10, 8), stdMat('#111'));
+        pupil.position.set(0, 0, 0.035); eye.add(pupil);
+        this.attach('Head', eye, [s * 0.065, 0.23, 0.06]);
+      }
+      const spikes = new THREE.Group();
+      for (let i = 0; i < 4; i++) { const c = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.1, 6), stdMat('#9be04a')); c.position.set(0, -i * 0.09, 0); c.rotation.x = -1.2; spikes.add(c); }
+      this.attach('Spine2', spikes, [0, 0.1, -0.12]);
+    }
+    if (char === 'tongue') {
+      const band = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.018, 8, 24), stdMat('#c0392b'));
+      band.rotation.x = Math.PI / 2;
+      const g = new THREE.Group(); g.add(band);
+      for (const s of [-1, 1]) { const r = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.3, 0.01), stdMat('#c0392b')); r.position.set(s * 0.04, -0.13, -0.12); r.rotation.z = s * 0.3; g.add(r); }
+      this.attach('Head', g, [0, 0.17, 0]);
+    }
+  }
+
+  setVisible(v) { this.root.visible = v; for (const e of this.extras) e.mesh.visible = v && !(e.hideWithHead && this.headless); }
+
+  // ---------- применение позы ----------
+  // P: поза в координатах корня (уже отражённая), wx/wy — положение в мире, yaw — поворот корня
+  apply(P, wx, wy, yaw) {
+    const root = this.root;
+    for (const b of this.allBones) { b.quaternion.copy(b.userData.rq); b.position.copy(b.userData.rp); b.scale.copy(b.userData.rs); }
+    _e.set(P.rp, yaw + P.ry, P.rr, 'YXZ');
+    root.quaternion.setFromEuler(_e);
+    root.position.set(wx, wy + P.ru, P.rz || 0);
+    if (P.pv) {   // вращение вокруг центра тела (сальто, полёт)
+      const h = P.pv * root.scale.x;
+      _v.set(0, h, 0).applyQuaternion(root.quaternion);
+      root.position.x += -_v.x; root.position.y += h - _v.y; root.position.z += -_v.z;
+    }
+    root.updateMatrixWorld(true);
+    const rootQ = root.quaternion;
+    const s = root.scale.x;
+    const rw = this.rw, B = this.bones;
+
+    // таз
+    _v.copy(rw.Hips.p).add(_v4.set(P.hip[0], P.hip[1], P.hip[2]));
+    root.localToWorld(_v);
+    B.Hips.parent.worldToLocal(_v);
+    B.Hips.position.copy(_v);
+    B.Hips.updateMatrixWorld(true);
+    const rotRoot = (bone, x, y, z) => {
+      if (!x && !y && !z) return;
+      _e.set(x, y, z, 'YXZ');
+      _q.setFromEuler(_e);
+      _q.premultiply(rootQ).multiply(_q2.copy(rootQ).invert());
+      rotateWorld(bone, _q.clone());
+    };
+    rotRoot(B.Hips, P.hp, P.hy, P.hr);
+    // позвоночник
+    for (const n of ['Spine', 'Spine1', 'Spine2']) rotRoot(B[n], P.sp / 3, P.sy / 3, P.sr / 3);
+    // голова — относительно корня, чтобы фото смотрело вперёд
+    _e.set(P.hdp, P.hdy, P.hdr || 0, 'YXZ');
+    _q.setFromEuler(_e).premultiply(rootQ).multiply(rw.Head.q);
+    setWorldQuat(B.Head, _q.clone());
+    if (this.headScale !== 1 || this.headless) B.Head.scale.copy(B.Head.userData.rs).multiplyScalar(this.headless ? 0.001 : this.headScale);
+
+    // руки
+    this.ik(B.LeftArm, B.LeftForeArm, B.LeftHand, P.hL, P.peL || [0.5, -1, -0.6], this.L.arm * s, this.L.fore * s);
+    this.ik(B.RightArm, B.RightForeArm, B.RightHand, P.hR, P.peR || [-0.5, -1, -0.6], this.L.arm * s, this.L.fore * s);
+    // ноги
+    this.ik(B.LeftUpLeg, B.LeftLeg, B.LeftFoot, P.fL, P.pkL || [0.15, 0.05, 1], this.L.thigh * s, this.L.shin * s);
+    this.ik(B.RightUpLeg, B.RightLeg, B.RightFoot, P.fR, P.pkR || [-0.15, 0.05, 1], this.L.thigh * s, this.L.shin * s);
+    // стопы ровно
+    for (const [n, fp] of [['LeftFoot', P.fpL], ['RightFoot', P.fpR]]) {
+      _e.set(fp || 0, 0, 0, 'YXZ');
+      _q.setFromEuler(_e).premultiply(rootQ).multiply(rw[n].q);
+      setWorldQuat(B[n], _q.clone());
+    }
+    this.updateExtras();
+  }
+
+  ik(upper, lower, end, targetLocal, poleLocal, la, lb) {
+    const root = this.root;
+    const T = _v4.set(targetLocal[0], targetLocal[1], targetLocal[2]);
+    root.localToWorld(T);
+    const S = new THREE.Vector3(); upper.getWorldPosition(S);
+    const D = T.clone().sub(S);
+    let d = D.length();
+    const Dn = D.clone().divideScalar(d || 1);
+    d = Math.min(Math.max(d, Math.abs(la - lb) + 0.01), la + lb - 0.002);
+    const cosA = (la * la + d * d - lb * lb) / (2 * la * d);
+    const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
+    const pole = new THREE.Vector3(poleLocal[0], poleLocal[1], poleLocal[2]).applyQuaternion(root.quaternion);
+    pole.sub(Dn.clone().multiplyScalar(pole.dot(Dn)));
+    if (pole.lengthSq() < 1e-6) pole.set(0, -1, 0);
+    pole.normalize();
+    const elbow = S.clone().addScaledVector(Dn, cosA * la).addScaledVector(pole, sinA * la);
+    const endP = S.clone().addScaledVector(Dn, d);
+    aim(upper, lower, elbow);
+    aim(lower, end, endP);
+  }
+
+  updateExtras() {
+    for (const e of this.extras) {
+      e.b.getWorldQuaternion(_q);
+      _q.multiply(_q2.copy(e.rq).invert());   // поворот кости относительно покоя
+      e.b.getWorldPosition(_v);
+      _v2.copy(e.off).multiplyScalar(this.root.scale.x).applyQuaternion(_q);
+      e.mesh.position.copy(_v).add(_v2);
+      e.mesh.quaternion.copy(_q);
+      e.mesh.scale.setScalar(this.root.scale.x * (e.b === this.bones.Head ? (this.headless ? 0.001 : this.headScale) : 1));
+    }
+  }
+
+  setFlash(k) {
+    if (Math.abs((this._fl || 0) - k) < 0.01) return;
+    this._fl = k;
+    for (const m of this.mats) m.emissive.setRGB(k, k * 0.9, k * 0.85);
+  }
+  setTint(color, k) {   // обугливание, кислота
+    const c = new THREE.Color(color);
+    for (const m of this.mats) m.color.copy(m.userData.base).lerp(c, k);
+    this.faceMat.color.setRGB(1 - k * 0.8, 1 - k * 0.8, 1 - k * 0.8);
+    this.faceMat.emissiveIntensity = 0.22 * (1 - k);
+  }
+  resetLook() { this.setTint('#000', 0); this.headScale = 1; this.headless = false; this.root.scale.setScalar(this.look.scale); }
+
+  headWorld(out = new THREE.Vector3()) { this.bones.Head.getWorldPosition(out); out.y += 0.1; return out; }
+  boneWorld(n, out = new THREE.Vector3()) { return this.bones[n].getWorldPosition(out); }
+
+  dispose() {
+    this.scene.remove(this.root);
+    for (const e of this.extras) this.scene.remove(e.mesh);
+  }
+}
