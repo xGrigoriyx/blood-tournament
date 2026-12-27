@@ -406,15 +406,65 @@ export function buildArena(scene) {
     foam.rotation.x = -Math.PI / 2; foam.position.set(x, -0.08, -5.25); scene.add(foam);
     A.falls.push({ x, f, spray, foam });
   }
-  // ---- огненные столбы из решёток ----
+  // ---- огненные столбы из решёток (шейдерное пламя) ----
   A.jets = [];
-  const jetTex = glowTexture('255,140,50');
+  const flameVS = `
+    uniform float uH, uW; varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      vec3 c = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+      vec3 toCam = cameraPosition - c; toCam.y = 0.0; toCam = normalize(toCam);
+      vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), toCam));
+      vec3 wp = c + right * (uv.x - 0.5) * uW + vec3(0.0, uv.y * uH, 0.0);
+      gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
+    }`;
+  const flameFS = `
+    uniform float uT, uK, uSeed, uB; varying vec2 vUv;
+    float h21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+      return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
+    float fbm(vec2 p) { float a = 0.5, r = 0.0; for (int i = 0; i < 5; i++) { r += a * vn(p); p = p * 2.03 + 1.7; a *= 0.5; } return r; }
+    void main() {
+      float h = vUv.y, x = (vUv.x - 0.5) * 2.0;
+      float t = uT + uSeed;
+      // турбулентность: языки поднимаются и извиваются
+      float n1 = fbm(vec2(x * 1.6, h * 2.6 - t * 3.2));
+      float n2 = fbm(vec2(x * 3.5 + 4.0, h * 5.0 - t * 5.5));
+      float xd = x + (n1 - 0.5) * 1.4 * h + sin(h * 5.0 - t * 6.0 + n2 * 3.0) * 0.1 * h;
+      float w = mix(0.75, 0.18, pow(h, 0.7));
+      float body = 1.0 - smoothstep(0.25, 1.0, abs(xd) / w);
+      float top = uK * (0.78 + 0.22 * n1);
+      float fade = 1.0 - smoothstep(top * 0.45, top, h + (n2 - 0.5) * 0.35);
+      float base = smoothstep(0.0, 0.05, h);
+      float I = body * fade * base * smoothstep(0.28, 0.72, n2 * 0.8 + n1 * 0.5 + (1.0 - h) * 0.35);
+      // температура: у основания и в ядре горячее
+      float heat = clamp(I * (1.05 - h * 0.8) * (1.0 - abs(xd) / w * 0.7), 0.0, 1.0);
+      vec3 col = mix(vec3(0.35, 0.03, 0.0), vec3(1.0, 0.28, 0.02), smoothstep(0.05, 0.35, heat));
+      col = mix(col, vec3(1.0, 0.62, 0.12), smoothstep(0.35, 0.65, heat));
+      col = mix(col, vec3(1.0, 0.88, 0.55), smoothstep(0.8, 1.0, heat));
+      // голубоватое основание у решётки
+      col = mix(col, vec3(0.35, 0.5, 1.0), (1.0 - smoothstep(0.0, 0.07, h)) * body * 0.6);
+      float a = smoothstep(0.02, 0.25, I);
+      gl_FragColor = vec4(col * a * (0.35 + heat * 0.75) * uB, 1.0);
+    }`;
+  const emberTex = glowTexture('255,170,80');
+  const smokeTex = mistTex;
   for (const [x, z] of [[-8.5, -4.3], [-1.6, -6.0], [1.6, -6.0], [8.5, -4.3]]) {
     const grate = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.05, 16), new THREE.MeshStandardMaterial({ color: '#1a1a1a', metalness: 0.8, roughness: 0.4 })); grate.position.set(x, 0.03, z); scene.add(grate);
-    const light = new THREE.PointLight('#ff6a20', 0, 12, 1.6); light.position.set(x, 1.5, z); scene.add(light);
-    const parts = [];
-    for (let i = 0; i < 26; i++) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: jetTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, color: i % 3 ? '#ff7a2a' : '#ffd060', opacity: 0 })); s.userData = { ph: Math.random(), ox: rnd(-0.2, 0.2), oz: rnd(-0.2, 0.2) }; scene.add(s); parts.push(s); }
-    A.jets.push({ x, z, light, parts, next: rnd(1, 6), on: 0 });
+    const glow = new THREE.Mesh(new THREE.CircleGeometry(0.36, 20), new THREE.MeshBasicMaterial({ color: '#ff5010', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+    glow.rotation.x = -Math.PI / 2; glow.position.set(x, 0.065, z); scene.add(glow);
+    const light = new THREE.PointLight('#ff6a20', 0, 12, 1.6); light.position.set(x, 1.3, z); scene.add(light);
+    const flames = [];
+    for (let f = 0; f < 2; f++) {   // два слоя: широкий внешний и узкое яркое ядро
+      const mat = new THREE.ShaderMaterial({ vertexShader: flameVS, fragmentShader: flameFS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+        uniforms: { uT: { value: 0 }, uK: { value: 0 }, uSeed: { value: Math.random() * 50 }, uB: { value: f ? 0.5 : 0.75 }, uH: { value: f ? 3.0 : 3.8 }, uW: { value: f ? 0.8 : 1.5 } } });
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat); m.position.set(x, 0.05, z); m.frustumCulled = false; m.visible = false; scene.add(m); flames.push(m);
+    }
+    const embers = [];
+    for (let i = 0; i < 18; i++) { const e = new THREE.Sprite(new THREE.SpriteMaterial({ map: emberTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, color: '#ffb050', opacity: 0 })); e.userData = { life: 0 }; e.scale.setScalar(0.06); scene.add(e); embers.push(e); }
+    const smoke = [];
+    for (let i = 0; i < 6; i++) { const sm = new THREE.Sprite(new THREE.SpriteMaterial({ map: smokeTex, depthWrite: false, transparent: true, color: '#1a1414', opacity: 0 })); sm.userData = { life: 0 }; scene.add(sm); smoke.push(sm); }
+    A.jets.push({ x, z, light, glow, flames, embers, smoke, next: rnd(1, 6), on: 0, heat: 0 });
   }
   // ---- облака и молнии в небе ----
   A.clouds = [];
@@ -445,15 +495,36 @@ export function buildArena(scene) {
     // огненные столбы
     for (const j of A.jets) {
       j.next -= dt;
-      if (j.next <= 0 && j.on <= 0) { j.on = 1.1; j.next = rnd(3, 8); A.onJet && A.onJet(j); }
+      if (j.next <= 0 && j.on <= 0) { j.on = 1.4; j.next = rnd(4, 9); A.onJet && A.onJet(j); }
       const active = j.on > 0;
       if (active) j.on -= dt;
-      const k = active ? Math.min(1, j.on * 3, (1.1 - j.on) * 6) : 0;
-      j.light.intensity = k * 60 * (0.8 + Math.random() * 0.4);
-      for (const s of j.parts) {
-        const u = s.userData, q = (t * 2.2 + u.ph) % 1;
-        s.position.set(j.x + u.ox * (1 + q * 2), q * 3.4 * k + 0.1, j.z + u.oz);
-        const sz = (0.5 + q * 1.4) * k; s.scale.set(sz, sz * 1.4, 1); s.material.opacity = (1 - q) * k;
+      const el = 1.4 - j.on;
+      // быстрый вспых, держится, плавно опадает
+      const k = active ? Math.min(1, el * 5) * Math.min(1, j.on * 2.2) : 0;
+      const burst = active ? Math.max(0, 1 - el * 3) * 0.25 : 0;
+      j.heat += ((active ? 1 : 0) - j.heat) * Math.min(1, dt * (active ? 6 : 0.8));   // решётка остывает медленно
+      const flick = 0.82 + Math.sin(t * 31 + j.x) * 0.08 + Math.random() * 0.14;
+      j.light.intensity = k * 30 * flick + j.heat * 2;
+      j.light.position.y = 0.8 + k * 1.0;
+      j.glow.material.opacity = j.heat * 0.7;
+      for (const m of j.flames) { m.visible = k > 0.01; m.material.uniforms.uT.value = t; m.material.uniforms.uK.value = Math.min(1.15, k + burst); }
+      for (const e of j.embers) {
+        const u = e.userData;
+        if (u.life <= 0 && k > 0.3 && Math.random() < dt * 14) { u.life = rnd(0.8, 1.6); u.max = u.life; u.vx = rnd(-0.6, 0.6); u.vy = rnd(2.5, 5); u.vz = rnd(-0.3, 0.3); e.position.set(j.x + rnd(-0.2, 0.2), rnd(0.5, 1.5), j.z); }
+        if (u.life > 0) {
+          u.life -= dt; u.vy -= dt * 1.2; u.vx += (Math.random() - 0.5) * dt * 4;
+          e.position.x += u.vx * dt; e.position.y += u.vy * dt; e.position.z += u.vz * dt;
+          const q = u.life / u.max; e.material.opacity = q * (0.6 + Math.random() * 0.4); e.scale.setScalar(0.03 + q * 0.05);
+        } else e.material.opacity = 0;
+      }
+      for (const sm of j.smoke) {
+        const u = sm.userData;
+        if (u.life <= 0 && j.heat > 0.3 && Math.random() < dt * 3) { u.life = rnd(2, 3.2); u.max = u.life; sm.position.set(j.x + rnd(-0.2, 0.2), 2.6 + rnd(0, 0.6), j.z - 0.1); u.vx = rnd(-0.2, 0.3); }
+        if (u.life > 0) {
+          u.life -= dt; const q = 1 - u.life / u.max;
+          sm.position.y += dt * 1.1; sm.position.x += u.vx * dt;
+          const sz = 1 + q * 2.5; sm.scale.set(sz, sz, 1); sm.material.opacity = Math.sin(q * Math.PI) * 0.35;
+        } else sm.material.opacity = 0;
       }
     }
     // облака и молнии

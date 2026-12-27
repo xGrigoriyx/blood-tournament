@@ -6,7 +6,7 @@ import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 let BASE = null;
 const BASES = {};
 // свои модели бойцов (аватары из селфи)
-const CUSTOM = { ball: '/models/ball.glb' };
+const CUSTOM = { ball: '/models/ball.glb', hair: '/models/hair.glb' };
 export async function loadBase() {
   if (BASE) return BASE;
   const loader = new GLTFLoader();

@@ -85,7 +85,7 @@ function resize() {
 addEventListener('resize', resize); resize();
 const arena = buildArena(scene);
 arena.onThunder = () => setTimeout(() => sfx('thunder'), 300);
-arena.onJet = (j) => { const d = Math.abs(j.x - camLook.x); if (d < 12) play('fire', 1, 0.35 * (1 - d / 14)); };
+arena.onJet = (j) => { const d = Math.abs(j.x - camLook.x); if (d < 12) play('fire', 1, 0.22 * (1 - d / 14)); };
 { const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; scene.environmentIntensity = 0.1; }
 const fx = new FX(scene);
 const fill = new THREE.PointLight('#ffe6d2', 3, 14, 1.2); scene.add(fill);   // мягкий свет от камеры на лица
