@@ -4,10 +4,15 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
 let BASE = null;
+const BASES = {};
+// свои модели бойцов (аватары из селфи)
+const CUSTOM = { ball: '/models/ball.glb' };
 export async function loadBase() {
   if (BASE) return BASE;
-  const g = await new GLTFLoader().loadAsync((window.MODEL || '/models/human.glb'));
+  const loader = new GLTFLoader();
+  const [g, ...rest] = await Promise.all([loader.loadAsync(window.MODEL || '/models/human.glb'), ...Object.values(CUSTOM).map(u => loader.loadAsync(u).catch(() => null))]);
   BASE = g.scene;
+  Object.keys(CUSTOM).forEach((k, i) => { if (rest[i]) BASES[k] = rest[i].scene; });
   return BASE;
 }
 
@@ -165,7 +170,15 @@ export class Rig {
     const look = LOOKS[char] || LOOKS.ded;
     this.look = look;
     this.root = new THREE.Group();
-    this.model = SkeletonUtils.clone(BASE);
+    this.custom = !!BASES[char];
+    this.model = SkeletonUtils.clone(this.custom ? BASES[char] : BASE);
+    if (this.custom) {   // подгоняем рост своей модели к 1.8 м
+      this.model.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(this.model);
+      const h = box.max.y - box.min.y;
+      if (h > 0.5 && Math.abs(h - 1.8) > 0.05) this.model.scale.multiplyScalar(1.8 / h);
+      this.model.position.y -= box.min.y * (1.8 / h);
+    }
     this.root.add(this.model);
     this.root.scale.setScalar(look.scale);
     this.bones = {};
@@ -193,6 +206,7 @@ export class Rig {
       const src = o.material;
       let m = src.clone();
       const mn = src.name;
+      if (this.custom) { m.userData.base = m.color.clone(); o.material = m; this.mats.push(m); return; }
       if (frog && /Outfit|Body|Skin/.test(mn)) { m.map = frogTexture(); m.color.set('#ffffff'); m.roughness = 0.55; m.metalness = 0; m.normalMap = null; m.roughnessMap = null; m.metalnessMap = null; }
       else if (look.leopard && mn === 'Wolf3D_Outfit_Top') { m.map = leopardTexture(); m.color.set('#ffffff'); m.roughness = 0.7; }
       else if (mn === 'Wolf3D_Outfit_Top') { this._topMap = src.map; m.map = tintTexture(src.map, look.body, 0.15) || m.map; }
@@ -223,7 +237,7 @@ export class Rig {
     });
     this.bodyMat = new THREE.MeshStandardMaterial({ color: look.body, roughness: 0.6 });   // для ошмётков и голов
     // полный боец: шире туловище
-    if (look.fat) {
+    if (look.fat && !this.custom) {
       const sp = this.bones.Spine, s1 = this.bones.Spine1;
       sp.scale.set(1.38, 1.0, 1.5);
       for (const n of ['Neck', 'LeftShoulder', 'RightShoulder']) { const b = this.bones[n]; b.scale.set(1 / 1.38, 1, 1 / 1.5); }
@@ -239,11 +253,31 @@ export class Rig {
       for (const f of ['Index', 'Middle', 'Ring', 'Pinky']) {
         [1.2, 1.5, 1.0].forEach((ang, i) => {
           const b = this.bones[side + 'Hand' + f + (i + 1)];
-          if (b) rotateWorld(b, _q.setFromAxisAngle(new THREE.Vector3(0, 0, 1), sgn * ang));
+          if (!b) return;
+          if (!this.custom) { rotateWorld(b, _q.setFromAxisAngle(new THREE.Vector3(0, 0, 1), sgn * ang)); return; }
+          // своя модель: ось сгиба — поперёк пальца и ладони, кончик уходит к ладони
+          const child = b.children.find(c => c.isBone); if (!child) return;
+          const p0 = b.getWorldPosition(new THREE.Vector3()), p1 = child.getWorldPosition(new THREE.Vector3());
+          const dir = p1.clone().sub(p0).normalize();
+          const hand = this.bones[side + 'Hand'], hp = hand.getWorldPosition(new THREE.Vector3());
+          const thumb = this.bones[side + 'HandThumb1'], tp = thumb ? thumb.getWorldPosition(new THREE.Vector3()) : hp.clone().add(new THREE.Vector3(0, 0, 0.05));
+          const across = tp.clone().sub(hp); across.sub(dir.clone().multiplyScalar(across.dot(dir))).normalize();
+          const palm = new THREE.Vector3().crossVectors(dir, across).normalize();
+          // ладонь смотрит вниз-вперёд: выбираем сторону, где большой палец
+          const axis = new THREE.Vector3().crossVectors(dir, palm.y > 0 ? palm.clone().negate() : palm).normalize();
+          rotateWorld(b, _q.setFromAxisAngle(axis, ang));
         });
       }
       const th = this.bones[side + 'HandThumb2'];
-      if (th) rotateWorld(th, _q.setFromAxisAngle(new THREE.Vector3(0, 0, 1), sgn * 0.6));
+      if (th && !this.custom) rotateWorld(th, _q.setFromAxisAngle(new THREE.Vector3(0, 0, 1), sgn * 0.6));
+      if (this.custom) {   // большой палец прижимаем поверх кулака
+        const hand = this.bones[side + 'Hand'], mid = this.bones[side + 'HandMiddle1'], t1 = this.bones[side + 'HandThumb1'];
+        if (hand && mid && t1) {
+          const ax = mid.getWorldPosition(new THREE.Vector3()).sub(hand.getWorldPosition(new THREE.Vector3())).normalize();
+          const up = new THREE.Vector3(0, 1, 0), pn = new THREE.Vector3().crossVectors(ax, up).normalize();
+          rotateWorld(t1, _q.setFromAxisAngle(pn, -0.9 * sgn));
+        }
+      }
     }
     // поза покоя
     this.rest = {};
@@ -285,6 +319,7 @@ export class Rig {
   buildExtras(char) {
     const look = this.look;
     this.faceMat = new THREE.MeshStandardMaterial();   // совместимость (наклейки больше нет)
+    if (this.custom) return;   // своя модель — уже с причёской, очками и одеждой
     const headP = this.rw.Head.p;
     const rel = (x, y, z) => [x - headP.x, y - headP.y, z - headP.z];   // точка модели в покое -> смещение от кости головы
     const hm = stdMat(look.hairC, { roughness: 0.9 });
