@@ -69,7 +69,7 @@
   #lobby h1 { font-size: 66px; color: #ff2a1a; text-shadow: 0 0 22px #900, 0 6px 0 #400; line-height: .95; }
   #lobby .tag { color: #d9a; margin-top: -6px; font-size: 15px; }
   #lobby input { padding: 10px 16px; font-size: 20px; border-radius: 6px; border: 2px solid #b11; background: #1a0505; color: #fff; outline: none; width: 280px; }
-  #grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
+  #grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 8px; }
   .cell { position: relative; aspect-ratio: 3/4; border: 3px solid #3a1010; border-radius: 6px; overflow: hidden; cursor: pointer; background: #111; transition: transform .1s; }
   .cell img { width: 100%; height: 100%; object-fit: cover; filter: saturate(.7) brightness(.8); }
   .cell .c { position: absolute; left: 0; right: 0; bottom: 0; height: 6px; }
@@ -115,13 +115,13 @@
 <div id="hud">
   <div class="side l" id="sideL">
     <div class="row"><img class="pf"><div class="barwrap"><div class="nm impact"></div><div class="hp"><div class="dmg"></div><div class="fill"></div></div></div></div>
-    <div class="sub2"><div class="meter"><div><i></i></div><div><i></i></div></div><div class="wins"><span>💀</span><span>💀</span></div><div class="sp"><b>I</b><b>O</b></div><div class="fbtag">СМЕРТЕЛЬНЫЙ УДАР: Y</div></div>
+    <div class="sub2"><div class="meter"><div><i></i></div><div><i></i></div></div><div class="wins"><span>💀</span><span>💀</span></div><div class="sp"><b>I</b><b>O</b><b style="display:none">P</b></div><div class="fbtag">СМЕРТЕЛЬНЫЙ УДАР: Y</div></div>
   </div>
   <div id="timer" class="impact">90</div>
   <div id="roundtxt"></div>
   <div class="side r" id="sideR">
     <div class="row"><img class="pf"><div class="barwrap"><div class="nm impact"></div><div class="hp"><div class="dmg"></div><div class="fill"></div></div></div></div>
-    <div class="sub2"><div class="meter"><div><i></i></div><div><i></i></div></div><div class="wins"><span>💀</span><span>💀</span></div><div class="sp"><b>I</b><b>O</b></div><div class="fbtag">СМЕРТЕЛЬНЫЙ УДАР: Y</div></div>
+    <div class="sub2"><div class="meter"><div><i></i></div><div><i></i></div></div><div class="wins"><span>💀</span><span>💀</span></div><div class="sp"><b>I</b><b>O</b><b style="display:none">P</b></div><div class="fbtag">СМЕРТЕЛЬНЫЙ УДАР: Y</div></div>
   </div>
 </div>
 <div class="combo impact" id="comboL"></div>
@@ -143,7 +143,7 @@
     <div id="loading">Загрузка моделей…</div>
     <div class="keys">
       <b>A/D</b> ходить (два раза — рывок) · <b>W</b> прыжок (с направлением — сальто) · <b>S</b> присесть · <b>L</b> блок<br>
-      <b>J</b> рука · <b>K</b> нога · <b>I</b>, <b>O</b> спецприёмы · <b>U</b> бросок · <b>Y</b> или <b>I+O</b> смертельный удар (когда мало здоровья)<br>
+      <b>J</b> рука · <b>K</b> нога · <b>I</b>, <b>O</b> спецприёмы (у Бабки ещё <b>P</b> — чеки) · <b>U</b> бросок · <b>Y</b> или <b>I+O</b> смертельный удар (когда мало здоровья)<br>
       Комбо: <b>J J K</b>, <b>K K K</b>, <b>J K J</b>, <b>K J J</b> · <b>S+J</b> апперкот · <b>S+K</b> подсечка · <b>←+K</b> вертушка · <b>→+J</b> удар сверху<br>
       <b>L</b> во время чужого комбо — пролом (полшкалы). <b>H</b> — список приёмов. В конце: «ДОБИВАЙ ЕГО!» — подойди и жми <b>I</b> или <b>O</b>
     </div>
@@ -152,7 +152,7 @@
 <button id="musicBtn">🎵 Музыка (M)</button>
 <div id="feed"></div>
 <div id="queue"></div>
-<div id="hint"><b>A/D</b> ход · <b>W</b> прыжок · <b>S</b> присед · <b>L</b> блок · <b>J</b> рука · <b>K</b> нога · <b>I/O</b> спецприёмы · <b>U</b> бросок · <b>Y</b> смертельный удар · <b>H</b> приёмы · <b>M</b> музыка</div>
+<div id="hint"><b>A/D</b> ход · <b>W</b> прыжок · <b>S</b> присед · <b>L</b> блок · <b>J</b> рука · <b>K</b> нога · <b>I/O/P</b> спецприёмы · <b>U</b> бросок · <b>Y</b> смертельный удар · <b>H</b> приёмы · <b>M</b> музыка</div>
 <div id="moves"></div>
 
 <script src="/socket.io/socket.io.js"></script>
