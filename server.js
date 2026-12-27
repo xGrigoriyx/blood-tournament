@@ -37,6 +37,8 @@ const CHARS = {
             d1: 'Плевок дугой', d2: 'Язык-кнут издалека' },
   ball:   { name: 'Бомбардир', color: '#e88fb4', s1: 'ball',   s2: 'slide',
             d1: 'Мяч с рикошетом', d2: 'Подкат в ноги' },
+  poo:    { name: 'Говновоз',  color: '#8a5a2a', s1: 'hose',   s2: 'stink',
+            d1: 'Шланг: струя какашек', d2: 'Вонючее облако — оглушает' },
   rat:    { name: 'Крысачел',  color: '#3a6ad0', s1: 'cheese', s2: 'rats',
             d1: 'Бросок сыра', d2: 'Крысиная стая по полу (блок — сидя)' },
   babka:  { name: 'Бабка',     color: '#e0302a', s1: 'laser',  s2: 'hat', s3: 'receipts',
@@ -78,6 +80,8 @@ const MOVES = {
   ball:    M({ st: 260, end: 600, cd: 2600 }),
   laser:   M({ st: 240, end: 620, cd: 3600 }),
   cheese:  M({ st: 240, end: 600, cd: 2600 }),
+  hose:    M({ st: 200, end: 860, cd: 3400 }),
+  stink:   M({ st: 260, end: 640, cd: 4200 }),
   receipts:M({ st: 220, end: 640, cd: 5500 }),
   rats:    M({ st: 200, end: 560, cd: 3200 }),
   hat:     M({ st: 260, end: 680, cd: 4500 }),
@@ -357,6 +361,7 @@ function fireProjectile(p, kind, t) {
   if (kind === 'bolt') projectiles.push({ id: projId++, owner: p.id, kind, x: p.x + f * 60, y: 130, vx: f * 950, vy: 0, dmg: 10, push: 180, w: 40, h: 30, born: t });
   else if (kind === 'scream') projectiles.push({ id: projId++, owner: p.id, kind, x: p.x + f * 60, y: 115, vx: f * 540, vy: 0, dmg: 8, push: 560, w: 60, h: 100, born: t });
   else if (kind === 'spit') projectiles.push({ id: projId++, owner: p.id, kind, x: p.x + f * 50, y: 155, vx: f * 580, vy: 520, grav: true, dmg: 9, push: 150, w: 28, h: 28, born: t });
+  else if (kind === 'stink') projectiles.push({ id: projId++, owner: p.id, kind, x: p.x + f * 80, y: 110, vx: f * 260, vy: 0, dmg: 7, push: 60, stun: 900, w: 110, h: 170, born: t, life: 2800 });
   else if (kind === 'receipts') for (const vy of [60, 360]) projectiles.push({ id: projId++, owner: p.id, kind: 'receipt', x: p.x + f * 55, y: 140, vx: f * (760 + Math.random() * 100), vy, grav: true, gk: 0.25, dmg: 3, push: 110, w: 30, h: 22, born: t });
   else if (kind === 'cheese') projectiles.push({ id: projId++, owner: p.id, kind, x: p.x + f * 50, y: 160, vx: f * 640, vy: 560, grav: true, dmg: 10, push: 180, w: 30, h: 26, born: t });
   else if (kind === 'rats') projectiles.push({ id: projId++, owner: p.id, kind, x: p.x + f * 60, y: 14, vx: f * 560, vy: 0, dmg: 9, push: 200, w: 70, h: 26, born: t, lvl: 'low', knock: true });
@@ -376,8 +381,14 @@ function updateAction(p, o, t) {
   else if (m.vel && el > m.vel[1]) p.vx *= 0.8;
 
   switch (p.action) {
-    case 'bolt': case 'scream': case 'spit': case 'ball': case 'laser': case 'hat': case 'cheese': case 'rats': case 'receipts':
+    case 'bolt': case 'scream': case 'spit': case 'ball': case 'laser': case 'hat': case 'cheese': case 'rats': case 'receipts': case 'stink':
       if (el >= m.st && p.hitIdx === 0) { p.hitIdx = 1; fireProjectile(p, p.action, t); }
+      break;
+    case 'hose':   // очередь из четырёх какашек
+      while (p.hitIdx < 4 && el >= m.st + p.hitIdx * 120) {
+        p.hitIdx++;
+        projectiles.push({ id: projId++, owner: p.id, kind: 'poo', x: p.x + p.facing * 70, y: 105, vx: p.facing * (650 + Math.random() * 120), vy: 260 + Math.random() * 160, grav: true, gk: 0.45, dmg: 3, push: 90, w: 26, h: 24, born: t });
+      }
       break;
     case 'tongue':
       if (el >= m.st && p.hitIdx === 0) {
@@ -539,11 +550,11 @@ function updateProjectiles(t, dt) {
       if (!pr.back && t - pr.born > 520) { pr.back = true; }
       if (pr.back) { pr.vx += Math.sign(owner.x - pr.x) * 3200 * dt; pr.vx = Math.max(-1000, Math.min(1000, pr.vx)); if (Math.abs(owner.x - pr.x) < 40 && t - pr.born > 700) { projectiles = projectiles.filter(x => x !== pr); continue; } }
     }
-    let gone = pr.x < -50 || pr.x > STAGE_W + 50 || pr.y < 0 || t - pr.born > (pr.bounce ? 3200 : pr.boomer ? 2600 : 4000);
+    let gone = pr.x < -50 || pr.x > STAGE_W + 50 || pr.y < 0 || t - pr.born > (pr.life || (pr.bounce ? 3200 : pr.boomer ? 2600 : 4000));
     if (!gone && o && !o.dead && match.phase === 'fight' && t >= o.invulnUntil && t >= o.downUntil && !o.hidden) {
       const top = o.y + (o.crouch ? 110 : 180), bottom = o.y;
       if (Math.abs(o.x - pr.x) < 30 + pr.w / 2 && pr.y - pr.h / 2 < top && pr.y + pr.h / 2 > bottom) {
-        applyHit(owner, o, { dmg: pr.dmg, push: pr.push, stun: 400, lvl: pr.lvl || 'mid', knock: pr.knock, sweep: pr.knock }, t, { kind: pr.kind, y: pr.y });
+        applyHit(owner, o, { dmg: pr.dmg, push: pr.push, stun: pr.stun || 400, lvl: pr.lvl || 'mid', knock: pr.knock, sweep: pr.knock }, t, { kind: pr.kind, y: pr.y });
         gone = true;
       }
     }
@@ -623,7 +634,7 @@ function botThink(p, t) {
   const r = Math.random();
   if (dist > 300) {
     if (t >= p.cd1 && r < 0.15 && C.s1 !== 'bite' && (C.s1 !== 'tongue' || dist < 420)) { onAttack(p, 's1', t); return; }
-    if (t >= p.cd2 && r < 0.22 && ['teleport', 'leap', 'whip', 'hat', 'rats'].includes(C.s2) && (C.s2 !== 'whip' || dist < 300)) { onAttack(p, 's2', t); return; }
+    if (t >= p.cd2 && r < 0.22 && ['teleport', 'leap', 'whip', 'hat', 'rats', 'stink'].includes(C.s2) && (C.s2 !== 'whip' || dist < 300)) { onAttack(p, 's2', t); return; }
     if (C.s3 && t >= p.cd3 && r < 0.3) { onAttack(p, 's3', t); return; }
     if (r < 0.3) { p.dash = t + 230; p.dashDir = toward; return; }
     setDir(toward); return;
