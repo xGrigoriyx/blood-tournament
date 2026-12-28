@@ -45,6 +45,8 @@ const CHARS = {
             d1: 'Бросок сыра', d2: 'Крысиная стая по полу (блок — сидя)' },
   babka:  { name: 'Бабка',     color: '#e0302a', s1: 'cane',   s2: 'knees',
             d1: 'Бросок трости — летит и возвращается', d2: 'Удар тростью по коленям — враг падает на колени (блок — сидя)' },
+  fat:    { name: 'Толстяк',   color: '#f0a030', s1: 'belly',  s2: 'buttslam',
+            d1: 'Таран пузом — сносит с ног', d2: 'Прыжок и удар задом — волна по полу' },
 };
 
 // ---------- Приёмы ----------
@@ -96,6 +98,8 @@ const MOVES = {
   whirl:   M({ st: 120, hits: [[120, 200, 4], [280, 360, 4], [440, 520, 5]], end: 760, rng: 102, lvl: 'mid', stun: 320, push: 90, vel: [100, 520, 200], cd: 3200 }),
   leap:    M({ st: 140, end: 2000, cd: 3200 }),
   whip:    M({ st: 220, hits: [[220, 330, 8]], end: 680, rng: 285, lvl: 'mid', stun: 520, push: 200, cd: 3200 }),
+  belly:   M({ st: 140, hits: [[140, 440, 11]], end: 760, rng: 85, lvl: 'mid', knock: true, push: 460, vel: [80, 440, 720], cd: 3000 }),
+  buttslam: M({ st: 180, end: 2000, cd: 3600 }),
   slide:   M({ st: 80, hits: [[80, 430, 10]], end: 720, rng: 80, lvl: 'low', knock: true, sweep: true, push: 220, vel: [60, 430, 760], cd: 3200 }),
 };
 const NORMALS = new Set(['jab', 'cross', 'kfin', 'knee', 'kick', 'kick2', 'spin', 'elbow', 'upper', 'sweep', 'rh', 'over']);
@@ -421,17 +425,19 @@ function updateAction(p, o, t) {
         emit('teleport', { id: p.id, x: p.x });
       }
       break;
-    case 'leap':
+    case 'leap': case 'buttslam':
       if (el >= m.st && p.hitIdx === 0) {
-        p.hitIdx = 1; p.leaping = true; p.vy = 980;
+        p.hitIdx = 1; p.leaping = true; p.vy = p.action === 'buttslam' ? 1100 : 980;
         const target = o ? o.x : p.x + p.facing * 300;
         p.vx = Math.max(-950, Math.min(950, (target - p.x) / 0.7));
       }
       if (p.hitIdx === 1 && el > m.st + 150 && grounded(p)) {
         p.hitIdx = 2; p.leaping = false; p.vx = 0; p.actionT = t - (m.end - 300);  // короткое восстановление
-        emit('slam', { id: p.id, x: p.x });
-        if (live && Math.abs(o.x - p.x) < 105 && Math.abs(o.y - p.y) < 120)
-          if (applyHit(p, o, { dmg: 12, push: 260, knock: true, lvl: 'over' }, t, { kind: 'leap' })) p.connected = true;
+        const big = p.action === 'buttslam';
+        emit('slam', { id: p.id, x: p.x, big });
+        // удар задом: волна по полу задевает и тех, кто рядом (прыгнувших — нет)
+        if (live && Math.abs(o.x - p.x) < (big ? 175 : 105) && Math.abs(o.y - p.y) < (big ? 60 : 120))
+          if (applyHit(p, o, { dmg: big ? 13 : 12, push: big ? 320 : 260, knock: true, lvl: big ? 'low' : 'over' }, t, { kind: p.action })) p.connected = true;
       }
       break;
     case 'grab':
@@ -652,8 +658,8 @@ function botThink(p, t) {
   if (o.airHit && !o.dead && dist < 120) { onAttack(p, Math.random() < 0.6 ? 'p' : 'k', t); return; }
   const r = Math.random();
   if (dist > 300) {
-    if (t >= p.cd1 && r < 0.15 && C.s1 !== 'bite' && (C.s1 !== 'tongue' || dist < 420)) { onAttack(p, 's1', t); return; }
-    if (t >= p.cd2 && r < 0.22 && ['teleport', 'leap', 'whip', 'hat', 'rats', 'stink'].includes(C.s2) && (C.s2 !== 'whip' || dist < 300)) { onAttack(p, 's2', t); return; }
+    if (t >= p.cd1 && r < 0.15 && C.s1 !== 'bite' && (C.s1 !== 'tongue' || dist < 420) && (C.s1 !== 'belly' || dist < 260)) { onAttack(p, 's1', t); return; }
+    if (t >= p.cd2 && r < 0.22 && ['teleport', 'leap', 'buttslam', 'whip', 'hat', 'rats', 'stink'].includes(C.s2) && (C.s2 !== 'whip' || dist < 300)) { onAttack(p, 's2', t); return; }
     if (C.s3 && t >= p.cd3 && r < 0.3) { onAttack(p, 's3', t); return; }
     if (r < 0.3) { p.dash = t + 230; p.dashDir = toward; return; }
     setDir(toward); return;
@@ -669,6 +675,7 @@ function botThink(p, t) {
   if (r < 0.2) { inp.d = 1; onAttack(p, 'k', t); return; }
   if (r < 0.3) { inp.b = 1; B.next = t + 300; return; }
   if (r < 0.37) { setDir(-toward); return; }
+  if (r < 0.43 && t >= p.cd1 && C.s1 === 'belly') { onAttack(p, 's1', t); return; }
   if (r < 0.43 && t >= p.cd2 && ['claw', 'whirl', 'slide', 'knees'].includes(C.s2)) { onAttack(p, 's2', t); return; }
   const strings = [['p', 'p', 'k'], ['k', 'k', 'k'], ['p', 'k', 'p'], ['k', 'p', 'p'], ['p', 'p', 's1'], ['p'], ['k'], ['d', 'p']];
   B.plan = strings[Math.floor(Math.random() * strings.length)].slice();
