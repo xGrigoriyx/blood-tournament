@@ -25,6 +25,8 @@ const Q = new URLSearchParams(location.search);
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.shadowMap.enabled = true;
+renderer.shadowMap.autoUpdate = false;   // карта теней обновляется вручную (см. shadowEvery)
+let shadowEvery = 1, shadowFrame = 0;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.2;
@@ -88,21 +90,21 @@ function resize() {
 addEventListener('resize', resize); resize();
 // ---- адаптивное качество: если кадров мало — снижаем нагрузку ----
 const QUAL = [
-  { pr: 0.7, samples: 0, bloom: false, shadow: false, water: 3 },
-  { pr: 1.0, samples: 2, bloom: true, shadow: true, water: 2 },
-  { pr: Math.min(devicePixelRatio, 1.5), samples: 4, bloom: true, shadow: true, water: 1 },
+  { pr: 0.7, samples: 0, bloom: false, shadowEvery: 4, water: 3 },
+  { pr: 1.0, samples: 2, bloom: true, shadowEvery: 2, water: 2 },
+  { pr: Math.min(devicePixelRatio, 1.5), samples: 4, bloom: true, shadowEvery: 1, water: 1 },
 ];
 let qLevel = Q.get('q') != null ? +Q.get('q') : 2, qAcc = 0, qN = 0, qGood = 0, qRaised = false;
 function applyQuality() {
   const L = QUAL[qLevel];
   renderer.setPixelRatio(L.pr); for (const rt of [composer.renderTarget1, composer.renderTarget2]) { rt.samples = L.samples; rt.dispose(); }
   bloom.enabled = L.bloom;
-  if (renderer.shadowMap.enabled !== L.shadow) { renderer.shadowMap.enabled = L.shadow; scene.traverse(o => { if (o.material) [].concat(o.material).forEach(m => m.needsUpdate = true); }); }
+  shadowEvery = L.shadowEvery;   // тени не выключаем (это пересборка всех шейдеров и фриз), а обновляем реже
   arena.waterEvery = L.water;
   resize();
 }
 function trackQuality(dtRaw) {
-  if (Q.get('q') != null || document.hidden || dtRaw > 0.25) return;
+  if (Q.get('q') != null || document.hidden || dtRaw > 0.25 || cine || fin) return;   // во время постановок качество не трогаем — без рывков
   qAcc += dtRaw; qN++;
   if (qAcc < 2) return;
   const fps = qN / qAcc; qAcc = 0; qN = 0;
@@ -136,6 +138,23 @@ socket.on('feed', msg => {
   while (box.children.length > 6) box.firstChild.remove();
 });
 
+// прогрев шейдеров: всё, что впервые появляется в добиваниях (кости, рентген, ошмётки, снаряды, машина),
+// компилируется заранее — иначе первый смертельный удар/добивание дёргается
+setTimeout(async () => {
+  try {
+    const g = new THREE.Group(); g.position.set(camLook.x, 1, 2); scene.add(g);
+    const add = (o) => { g.add(o); return o; };
+    add(new THREE.Mesh(XR.cyl, XR.mat)); add(new THREE.Mesh(XR.box, XR.crack));
+    add(fx.boneGib('skull')); add(fx.boneGib('long')); add(fx.boneGib('rib'));
+    const A = fx.gibAssets(); add(new THREE.Mesh(A.G.organ, A.M.red)); add(new THREE.Mesh(A.G.meat[0], A.M.dark));
+    for (const c in LOOKS) if (LOOKS[c].body) add(new THREE.Mesh(A.G.meat[0], fx.meatMat(LOOKS[c].body)));
+    for (const m of POO.mat) add(new THREE.Mesh(POO.geo, m));
+    for (const k of ['bolt', 'scream', 'spit', 'ball', 'cane', 'cheese', 'rats', 'poo', 'stink']) { try { add(fx.makeProj(k).g); } catch (e) {} }
+    const tr = buildPooTruck(); g.add(tr.g);
+    if (renderer.compileAsync) await renderer.compileAsync(scene, camera); else renderer.compile(scene, camera);
+    scene.remove(g);
+  } catch (e) { console.warn('warmup', e); }
+}, 2500);
 let lastQueue = [];
 // бабка иногда что-то приговаривает во время боя
 let babkaVoiceT = 0, babkaSayAt = 0;
@@ -635,13 +654,19 @@ function cineFrame(t) {
   const idx = FB_HITS.findIndex((h, i) => el >= h && (i === FB_HITS.length - 1 || el < FB_HITS[i + 1]));
   // предметы вылетают чуть раньше удара
   if (C.proj) FB_HITS.forEach((h, i) => { if (C.proj[i] && el >= h - 200 && !cine.hits.has('p' + i)) { cine.hits.add('p' + i); fbProj(C.m[i] === 'cheese' ? 'cheese' : 'ball', bodyPoint(A, C.m[i] === 'ball' ? 'RightFoot' : 'RightHand'), bodyPoint(V, i === 1 ? 'Spine1' : 'Head'), 0.2); } });
-  if (el < 300) { const mv = C.m[0]; ap = seqPose(mv, Math.min(FB_IMPACT[mv] || 120, el * 0.6), {}); vp = POSE.stance; if (C.near && C.near[0]) adx = dirx * 0.45 * el / 300; }
-  else {
-    const mv = C.m[idx], imp = FB_IMPACT[mv] || 120, local = el - FB_HITS[idx];
-    ap = seqPose(mv, Math.min(imp + local * 0.25, imp + 80), {}) || seqPose('cross', 120, {});
-    vp = C.v[idx];
-    if (C.near && C.near[idx]) adx = dirx * 0.45;
-    if (idx === 4) vdy = Math.min(0.6, local / 900);
+  // плавно: каждый приём начинается заранее, чтобы его момент удара совпал с FB_HITS[i]
+  let cur = 0;
+  for (let i = 0; i < 5; i++) { const st = Math.max(i ? FB_HITS[i - 1] + 90 : 0, FB_HITS[i] - (FB_IMPACT[C.m[i]] || 120)); if (el >= st) cur = i; }
+  {
+    const mv = C.m[cur], imp = FB_IMPACT[mv] || 120;
+    const st = Math.max(cur ? FB_HITS[cur - 1] + 90 : 0, FB_HITS[cur] - imp);
+    const tm = imp - (FB_HITS[cur] - st) + (el - st);   // время внутри приёма
+    ap = seqPose(mv, clamp(tm, 0, imp + 260), {}) || seqPose('cross', 120, {});
+    if (C.near) adx = dirx * 0.45 * (C.near[cur] ? 1 : 0) * clamp(el / 300, 0, 1);
+  }
+  vp = idx < 0 ? POSE.stance : C.v[idx];
+  if (idx === 4) vdy = Math.min(0.6, (el - FB_HITS[4]) / 900);
+  if (idx >= 0) {
     if (!cine.hits.has(idx)) {
       cine.hits.add(idx);
       const part = idx === 1 || idx === 3 && C.eff === 'belly' ? 'Spine1' : 'Head';
@@ -1107,7 +1132,7 @@ function updateCamera(dt, t) {
   if (c) { pos = c.pos; look = c.look; cut = c.cut; kk = 10; }
   else if (fz) { pos = fz.pos; look = fz.look; kk = 3; }
   updateXray();
-  if (xray && (c || fz)) {   // рентген: камера наезжает на ломающуюся кость
+  if (xray && fz && !c) {   // рентген в добивании: камера наезжает на ломающуюся кость (в смертельном ударе — без смены камеры)
     const bp = xray.v.rig.boneWorld(xray.part === 'Spine1' ? 'Spine1' : xray.part, new THREE.Vector3());
     const side = Math.sign(camPos.x - bp.x) || 1;
     pos = new THREE.Vector3(bp.x + side * 0.55, bp.y + 0.12, 1.05); look = bp; kk = 14;
@@ -1341,6 +1366,7 @@ function frame() {
   if (Math.abs(camera.fov - fovT) > 0.01) { camera.fov = fovT; camera.updateProjectionMatrix(); }
   // частицы: невидимые (прозрачность 0) не рисуем вовсе, видимые не рисуем в отражении воды
   scene.traverse(o => { if (o.isSprite || o.isPoints) o.layers.mask = o.material.opacity > 0.004 ? 2 : 4; });
+  renderer.shadowMap.needsUpdate = (++shadowFrame % shadowEvery) === 0;
   composer.render();
 }
 
