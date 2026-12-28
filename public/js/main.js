@@ -137,6 +137,7 @@ socket.on('feed', msg => {
 });
 
 let lastQueue = [];
+const _cv1 = new THREE.Vector3(), _cv2 = new THREE.Vector3(), _cv3 = new THREE.Vector3(), _cz = new THREE.Vector3(0, 0, -1);
 socket.on('state', s => {
   if (s.queue) lastQueue = s.queue; else s.queue = lastQueue;   // очередь приходит только при изменении
   S = s; recvAt = now();
@@ -220,6 +221,7 @@ function targetPose(v, f, at, t) {
     p.hdr = Math.sin(t * 3.1) * 0.35; p.ry = Math.sin(t * 1.7) * 0.25; p.hip[0] = Math.sin(t * 2.3) * 0.06; p.sr = Math.sin(t * 2.3) * 0.15;
     return [p, 6];
   }
+  if (f.stun && f.react === 'kneel') return [POSE.kneel, f.rt < 150 ? 30 : 14];
   if (f.stun) {
     const r = { high: POSE.hitHigh, mid: POSE.hitMid, low: POSE.hitLow }[f.react] || POSE.hitMid;
     return [r, f.rt < 120 ? 40 : 12];
@@ -291,6 +293,16 @@ function updateFighters(dt, t) {
     if (sq) { rig.root.scale.set(rig.look.scale * sq[0], rig.look.scale * sq[1], rig.look.scale * sq[2]); rig.root.updateMatrixWorld(true); rig.updateExtras(); }
     rig.setVisible(!f.hidden && !hide);
     if (rig.hatMesh) rig.hatMesh.visible = !f.hidden && !hide && !(S.proj || []).some(p => p.k === 'hat' && p.o === f.id);
+    if (rig.caneMesh) rig.caneMesh.visible = !f.hidden && !hide && !(S.proj || []).some(p => p.k === 'cane' && p.o === f.id);
+    if (rig.caneMesh && rig.caneMesh.visible) {   // трость: в ударе продолжает предплечье, в покое — кончиком в пол
+      const hpos = rig.boneWorld('RightHand', _cv1), el = rig.boneWorld('RightForeArm', _cv2);
+      const swing = ['knees', 'cane', 'fatality'].includes(f.act);
+      const dir = swing ? hpos.clone().sub(el).normalize() : _cv3.set(f.facing * 0.3, -1, 0.15).normalize();
+      if (swing && f.act === 'knees') dir.lerp(_cv3.set(f.facing, -0.35, 0).normalize(), 0.5).normalize();
+      v.caneDir = v.caneDir ? v.caneDir.lerp(dir, Math.min(1, dt * 25)).normalize() : dir.clone();
+      rig.caneMesh.position.copy(hpos).addScaledVector(v.caneDir, -0.04);
+      rig.caneMesh.quaternion.setFromUnitVectors(_cz, v.caneDir);
+    }
     // лужа крови под поверженным, капли с раненого
     if (f.dead && !f.air && !f.hidden && (!v.poolT || now() - v.poolT > 180) && (v.pools || 0) < 14) {
       v.poolT = now(); v.pools = (v.pools || 0) + 1;
@@ -312,6 +324,7 @@ function fs(id) { return S && S.fighters.find(f => f.id === id); }
 function bodyPoint(v, part = 'Spine2') { return v.rig.boneWorld(part, new THREE.Vector3()); }
 
 socket.on('hit', h => {
+  if (h.react === 'kneel' && !h.blocked) { sfx('crack'); smallText('НА КОЛЕНИ!', '#ffd080', 900); }
   const v = view(h.id), a = view(h.by);
   if (!v) return;
   const dirx = a ? Math.sign(v.x - a.x) || 1 : 1;
@@ -332,7 +345,7 @@ socket.on('hit', h => {
   if (plain) {
     fx.flash(pos, h.heavy ? 0.45 : 0.3, '#ffe8d0');
   } else {
-    const col = { bolt: '#9ad0ff', scream: '#7dff9a', spit: '#9aff4a', ball: '#ffffff', laser: '#ff3030', hat: '#ff6060', receipt: '#ffffff', cheese: '#ffd050', rats: '#c0a080', tongue: '#ff6a9a', whip: '#ff6a9a', bite: '#ff3030', claw: '#ff4020', whirl: '#7a5030', leap: '#9be04a', slide: '#ffffff', throw: '#ffb060', fb: '#ff2010', poo: '#8a5a2a', stink: '#9aba3a' }[h.kind] || '#ffc080';
+    const col = { bolt: '#9ad0ff', scream: '#7dff9a', spit: '#9aff4a', ball: '#ffffff', laser: '#ff3030', hat: '#ff6060', cane: '#e0b070', knees: '#ffd080', receipt: '#ffffff', cheese: '#ffd050', rats: '#c0a080', tongue: '#ff6a9a', whip: '#ff6a9a', bite: '#ff3030', claw: '#ff4020', whirl: '#7a5030', leap: '#9be04a', slide: '#ffffff', throw: '#ffb060', fb: '#ff2010', poo: '#8a5a2a', stink: '#9aba3a' }[h.kind] || '#ffc080';
     fx.flash(pos, 1.0, col);
     fx.shock(pos, 1.4, col, 0.35); fx.shock(pos, 0.7, '#ffffff', 0.2);
     fx.pulse(pos, col, 45);
@@ -378,8 +391,8 @@ socket.on('special', d => {
     fx.pulse(c, col, 30);
     for (let i = 0; i < 14; i++) fx.glowAt(new THREE.Vector3(v.x + rnd(-0.35, 0.35), rnd(0, 1.8), rnd(-0.2, 0.2)), col, 0.6, new THREE.Vector3(0, rnd(1, 2.5), 0));
   }
-  const map = { bolt: 'bolt', scream: 'scream', spit: 'spit', ball: 'ball', bite: 'bite', teleport: 'teleport', claw: 'whooshBig', whirl: 'whooshBig', leap: 'whooshBig', whip: 'tongue', slide: 'dash', tongue: 'tongue', laser: 'laser', hat: 'whooshBig', cheese: 'whoosh', rats: 'squeak', receipts: 'print', hose: 'fart', stink: 'fart' };
-  setTimeout(() => sfx(map[d.kind] || 'whoosh'), ['bolt', 'ball', 'laser', 'hat', 'cheese', 'rats', 'receipts'].includes(d.kind) ? 200 : 30);
+  const map = { bolt: 'bolt', scream: 'scream', spit: 'spit', ball: 'ball', bite: 'bite', teleport: 'teleport', claw: 'whooshBig', whirl: 'whooshBig', leap: 'whooshBig', whip: 'tongue', slide: 'dash', tongue: 'tongue', laser: 'laser', hat: 'whooshBig', cane: 'whooshBig', knees: 'whooshBig', cheese: 'whoosh', rats: 'squeak', receipts: 'print', hose: 'fart', stink: 'fart' };
+  setTimeout(() => sfx(map[d.kind] || 'whoosh'), ['bolt', 'ball', 'laser', 'hat', 'cane', 'cheese', 'rats', 'receipts'].includes(d.kind) ? 200 : 30);
   if (d.kind === 'bolt') {
     const t0 = now();
     const iv = setInterval(() => {
@@ -500,7 +513,7 @@ function fatalityFrame(t, dt) {
   let ap = null, vp = dizzy(), vk = 6, vdx = 0, vdy = 0, sq = null, hide = false;
   const vpos = () => bodyPoint(V);
   const K = fin.kind;
-  const bannerAt = { hose: 2700, cheese: 2700, laser: 2500, bolt: 2400, bite: 900, scream: 1900, tongue: 1700, spit: 2500, ball: 1400, sky: 3100 }[K] || 2000;
+  const bannerAt = { hose: 2700, cheese: 2700, laser: 2500, cane: 3000, bolt: 2400, bite: 900, scream: 1900, tongue: 1700, spit: 2500, ball: 1400, sky: 3100 }[K] || 2000;
   if (el > bannerAt) once('banner', () => { showBanner('ДОБИВАНИЕ', '', true); say('Добивание!'); });
   if (el > bannerAt + 2000) once('winner', () => showBanner(`${fin.name} ПОБЕДИЛ`, 'ДОБИВАНИЕ', false));
 
@@ -590,6 +603,49 @@ function fatalityFrame(t, dt) {
         fx.bleed(p, new THREE.Vector3(0, 1, 0), 50, 3, 1.4); sfx('splat'); sfx('crack'); shake = 0.25;
       });
       hide = true;
+    }
+  } else if (K === 'cane') {
+    // бабка ставит жертву на колени и лупит тростью по голове
+    const STR = 6, T0 = 500, PER = 380;
+    const k = el - T0, n = Math.floor(k / PER);
+    let apose;
+    if (el < T0) apose = seqPose('knees', clamp(el * 0.6, 0, 300), {});
+    else if (n < STR) apose = seqPose('caneHit', k % PER, {});
+    else if (el < 3200) apose = seqPose('caneHit', clamp(170 + (el - T0 - STR * PER) * 0.2, 170, 400), {});
+    else apose = POSE.victory2;
+    A.ov = { pose: apose, k: 26, dx: dirx * 0.4 * clamp(el / 300, 0, 1) };
+    if (el > 150) once('knees', () => { sfx('crack'); sfx('hurt' + (1 + Math.floor(Math.random() * 6))); fx.dust(new THREE.Vector3(V.x, 0.1, 0), 10, '#5a4a40', 0.6, 0.8); shake = 0.12; });
+    vp = P({}, POSE.kneel); vk = 14;
+    if (el >= T0 && n < STR) {
+      const hitAt = k % PER;
+      if (hitAt < 120) { vp.hdp = 0.9; vp.sp = 0.55; vk = 40; }   // голова дёргается от удара
+      if (hitAt >= 160 && fin.lastStrike !== n) {
+        fin.lastStrike = n;
+        const hp = V.rig.headWorld();
+        fx.bleed(hp, new THREE.Vector3(-dirx * 0.3, 1, 0), 14 + n * 4, 2.2, 0.9);
+        fx.spark(hp, '#ffd080', 8, 2.5, 0.3, 1.5);
+        play('hit', 0.75 + Math.random() * 0.2, 1); if (n % 2) sfx('crack');
+        shake = 0.1 + n * 0.02; PF.chroma = 0.012;
+        if (n === 2) smallText('ПО ГОЛОВЕ!', '#ffd080', 900);
+        if (n === 4) smallText('ЗА ВСЮ ПЕНСИЮ!', '#ff5040', 1100);
+      }
+    }
+    const finAt = T0 + STR * PER + 150;
+    if (el > finAt) {
+      once('smash', () => {   // последний удар — голова отлетает
+        const hp = V.rig.headWorld();
+        V.rig.headless = true;
+        fx.gib(hp, LOOKS[V.char].body, 4);
+        const head = new THREE.Group();
+        head.add(new THREE.Mesh(new THREE.SphereGeometry(0.12, 16, 12), new THREE.MeshStandardMaterial({ color: LOOKS[V.char].skin, roughness: 0.6 })));
+        if (V.char !== 'frog') { const face = new THREE.Mesh(new THREE.CircleGeometry(0.1, 24), new THREE.MeshStandardMaterial({ map: new THREE.TextureLoader().load('/faces/' + V.char + '.jpg') })); face.position.z = 0.115; head.add(face); }
+        fx.addGib(head, hp, 1, new THREE.Vector3(-dirx * 2.5, 4.5, 0.8));
+        fx.bleed(hp, new THREE.Vector3(0, 1, 0), 90, 4, 1.6); fx.shock(hp, 2.2, '#ff2020', 0.5); fx.streak(hp, '#ff6060', 30, 7, 0.4, 2, 0.05);
+        sfx('splat'); sfx('crack'); play('hit', 0.6, 1); shake = 0.35; whiteFlash(0.35); PF.chroma = 0.03; PF.zoom = 1;
+      });
+      const kk = clamp((el - finAt - 400) / 500, 0, 1);
+      vp = P({}, POSE.kneel); if (kk > 0) { vp = P({}, POSE.down); } vk = 8;
+      if (Math.random() < 0.3 && el < finAt + 1500) fx.bleed(V.rig.headWorld(), new THREE.Vector3(0, 1, 0), 3, 1.2, 0.6);
     }
   } else if (K === 'laser') {
     ap = el < 2300 ? seqPose('laser', 300, {}) : POSE.victory;

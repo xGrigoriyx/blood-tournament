@@ -327,15 +327,15 @@ export class FX {
       o.g.position.lerp(_p.set(wx, wy, 0), o.init ? 0.5 : 1); o.init = true;
       o.f = p.f;
       this.animProj(o, t);
-      const tc = { bolt: '#7ab0ff', scream: '#5aff7a', spit: '#8aff2a', ball: '#ffffff', laser: '#ff2020', hat: '#ff5050', cheese: '#ffcc33', rats: null, receipt: '#ffffff', poo: '#6a4018', stink: null }[p.k];
+      const tc = { bolt: '#7ab0ff', scream: '#5aff7a', spit: '#8aff2a', ball: '#ffffff', laser: '#ff2020', hat: '#ff5050', cane: '#d0a060', cheese: '#ffcc33', rats: null, receipt: '#ffffff', poo: '#6a4018', stink: null }[p.k];
       const hh = p.k === 'scream' ? 0.35 : 0.12;
       if (tc) this.trail('pj' + p.id, _p.copy(o.g.position).add(_s.set(0, hh, 0)).clone(), o.g.position.clone().sub(_s.set(0, hh, 0)), tc, true);
     }
     for (const [id, o] of this.projMeshes) if (!seen.has(id)) {
       this.scene.remove(o.g);
       if (o.k === 'ball') this.dust(o.g.position, 3);
-      this.shock(o.g.position, o.k === 'scream' ? 1.6 : 1.0, { bolt: '#9ad0ff', scream: '#7dff9a', spit: '#9aff4a', ball: '#ffffff', laser: '#ff3030', hat: '#ff6060', cheese: '#ffd050', rats: '#a08a70', receipt: '#ffffff', poo: '#6a4018', stink: '#8aaa2a' }[o.k], 0.3);
-      this.streak(o.g.position, { bolt: '#bfe0ff', scream: '#9affb0', spit: '#9aff4a', ball: '#ffffff', laser: '#ff6060', hat: '#ff9090', cheese: '#ffe080', rats: '#c0a080', receipt: '#ffffff', poo: '#5a3612', stink: '#9aba3a' }[o.k], 14, 5, 0.3, 4, 0.05);
+      this.shock(o.g.position, o.k === 'scream' ? 1.6 : 1.0, { bolt: '#9ad0ff', scream: '#7dff9a', spit: '#9aff4a', ball: '#ffffff', laser: '#ff3030', hat: '#ff6060', cane: '#e0b070', cheese: '#ffd050', rats: '#a08a70', receipt: '#ffffff', poo: '#6a4018', stink: '#8aaa2a' }[o.k], 0.3);
+      this.streak(o.g.position, { bolt: '#bfe0ff', scream: '#9affb0', spit: '#9aff4a', ball: '#ffffff', laser: '#ff6060', hat: '#ff9090', cane: '#f0d0a0', cheese: '#ffe080', rats: '#c0a080', receipt: '#ffffff', poo: '#5a3612', stink: '#9aba3a' }[o.k], 14, 5, 0.3, 4, 0.05);
       this.removeTrail('pj' + id);
       this.projMeshes.delete(id);
     }
@@ -393,6 +393,11 @@ export class FX {
       const core = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 1.4, 6), new THREE.MeshBasicMaterial({ color: '#ffffff' })); core.rotation.z = Math.PI / 2; g.add(core);
       const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture('255,60,60'), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true })); glow.scale.set(1.8, 0.35, 1); g.add(glow);
       o.light = new THREE.PointLight('#ff2020', 10, 4, 2); g.add(o.light);
+    } else if (k === 'cane') {   // летящая трость
+      const wood = new THREE.MeshStandardMaterial({ color: '#5a341a', roughness: 0.55 });
+      const sh = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.016, 0.9, 8), wood); g.add(sh);
+      const cr = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.015, 8, 14, Math.PI), wood); cr.position.set(-0.05, 0.45, 0); g.add(cr);
+      sh.castShadow = cr.castShadow = true; o.m = g;
     } else if (k === 'hat') {
       const hm = new THREE.MeshStandardMaterial({ color: '#c81818', roughness: 0.8 });
       const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.25, 0.012, 32), hm); g.add(brim);
@@ -432,6 +437,8 @@ export class FX {
       o.g.position.y = 0;
       o.rats.forEach((r, i) => { r.rotation.y = o.f > 0 ? Math.PI / 2 : -Math.PI / 2; r.position.y = Math.abs(Math.sin(t * 22 + i)) * 0.03; });
       if (Math.random() < 0.3) this.dust(o.g.position, 1, '#6a5a50', 0.3, 0.5);
+    } else if (o.k === 'cane') {
+      o.g.rotation.z -= 0.45 * o.f;   // крутится в полёте как бумеранг
     } else if (o.k === 'hat') {
       o.g.rotation.y += 0.6; o.g.rotation.z = 0.25 * o.f;
     } else if (o.k === 'laser') {

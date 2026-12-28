@@ -6,6 +6,7 @@ import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 let BASE = null;
 const BASES = {};
 // свои модели бойцов (аватары из селфи)
+const CANE_DIR = -1, CANE_UP = 1;
 const CUSTOM = { ball: '/models/ball.glb', hair: '/models/hair.glb' };
 export async function loadBase() {
   if (BASE) return BASE;
@@ -61,7 +62,7 @@ const LOOKS = {
   tongue: { eyes: 1.35, jaw: 0.93, chin: 1.04, open: 0.6, skinK: [0.688, 0.726, 0.74], body: '#e8b400', pants: '#262018', shoes: '#3a1a10', hairC: '#3a2410', skin: '#e8c0a0', scale: 1.0, belt: '#c0392b' },
   poo:    { jaw: 1.08, chin: 1.0, body: '#e0731e', pants: '#3a4636', shoes: '#141414', hairC: '#4a3020', skin: '#d8a088', scale: 1.02, belt: '#e0731e' },
   rat:    { body: '#2e5cc8', pants: '#2a52b0', shoes: '#1a1a1a', hairC: '#d8d4cc', skin: '#d8b0b0', scale: 0.98, belt: '#2e5cc8', animal: 'rat' },
-  babka:  { jaw: 1.12, chin: 0.98, glasses: '#e02020', leopard: true, body: '#c81e1e', pants: '#141414', shoes: '#b01818', hairC: '#3a1a16', skin: '#ecc2b0', scale: 0.94, belt: '#c81e1e' },
+  babka:  { jaw: 1.12, chin: 0.98, glasses: '#7a4a2a', body: '#6a3550', pants: '#2e2a30', shoes: '#2a1c14', hairC: '#bdb6ae', skin: '#ecc2b0', scale: 0.94, belt: '#6a3550' },
   ball:   { jaw: 1.24, chin: 0.98, glasses: true, skinK: [0.736, 0.765, 0.679], body: '#f08cb8', pants: '#24263a', shoes: '#f4f4f4', hairC: '#c89858', skin: '#f0c8b0', scale: 1.0, fat: true, belt: '#222' },
 };
 // кожа лягушки: зелёная, в пятнах и пупырышках
@@ -104,6 +105,18 @@ export function furTexture() {
 }
 // красный леопардовый принт
 let leoTex = null;
+function scarfTexture() {   // красный платок с белыми и жёлтыми цветами
+  const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d');
+  g.fillStyle = '#b3121c'; g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 70; i++) {
+    const x = Math.random() * 256, y = Math.random() * 256, r = 4 + Math.random() * 6;
+    g.fillStyle = i % 3 ? '#f4ead8' : '#f2c230';
+    for (let k = 0; k < 5; k++) { const a = k / 5 * Math.PI * 2; g.beginPath(); g.arc(x + Math.cos(a) * r * 0.6, y + Math.sin(a) * r * 0.6, r * 0.45, 0, 7); g.fill(); }
+    g.fillStyle = '#7a3a10'; g.beginPath(); g.arc(x, y, r * 0.3, 0, 7); g.fill();
+  }
+  g.strokeStyle = '#f2c230'; g.lineWidth = 6; g.strokeRect(3, 3, 250, 250);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(2, 2); return t;
+}
 function leopardTexture() {
   if (leoTex) return leoTex;
   const c = document.createElement('canvas'); c.width = c.height = 512;
@@ -412,7 +425,7 @@ export class Rig {
       const gl = new THREE.Group();
       for (const sx of [-1, 1]) {
         const round = typeof look.glasses === 'string';
-        const fr = new THREE.Mesh(new THREE.TorusGeometry(0.027, 0.0065, 8, round ? 24 : 4), gm); fr.rotation.z = round ? 0 : Math.PI / 4; fr.scale.set(round ? 1.1 : 1.35, round ? 1.0 : 0.95, 1); fr.position.set(sx * 0.035, 0, 0); gl.add(fr);
+        const fr = new THREE.Mesh(new THREE.TorusGeometry(0.027, round ? 0.0028 : 0.0065, 8, round ? 24 : 4), gm); fr.rotation.z = round ? 0 : Math.PI / 4; fr.scale.set(round ? 1.1 : 1.35, round ? 1.0 : 0.95, 1); fr.position.set(sx * 0.035, 0, 0); gl.add(fr);
         const lens = new THREE.Mesh(new THREE.PlaneGeometry(0.06, 0.04), new THREE.MeshStandardMaterial({ color: '#8090c0', transparent: true, opacity: 0.25, metalness: 0.9, roughness: 0.05 })); lens.position.set(sx * 0.035, 0, 0); gl.add(lens);
         const arm = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.005, 0.1), gm); arm.position.set(sx * 0.078, 0.005, -0.055); gl.add(arm);
       }
@@ -465,28 +478,27 @@ export class Rig {
       this.attach('Spine2', tie, [0, 0.16, 0.115]);
     }
     if (char === 'babka') {
-      // тёмное каре до подбородка
-      const bobM = new THREE.MeshStandardMaterial({ color: look.hairC, roughness: 0.75, side: THREE.DoubleSide });
-      const top = new THREE.Mesh(new THREE.SphereGeometry(0.112, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.5), bobM); top.scale.set(1.05, 1.0, 1.1);
-      const bob = new THREE.Mesh(new THREE.CylinderGeometry(0.117, 0.13, 0.13, 26, 3, true, Math.PI * 0.3, Math.PI * 1.4), bobM);
-      bob.position.y = -0.065;
-      const bg = new THREE.Group(); bg.add(top); bg.add(bob);
-      for (let i = 0; i < 8; i++) { const curl = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), bobM); const a = Math.PI * (0.35 + i / 7 * 1.3); curl.position.set(Math.sin(a) * 0.125, -0.12, Math.cos(a) * 0.125); bg.add(curl); }
-      this.attach('Head', bg, rel(0, 1.735, 0.015));
-      // красная широкополая шляпа
-      const hm2 = stdMat('#c81818', { roughness: 0.85 });
-      const hatG = new THREE.Group();
-      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.25, 0.012, 32), hm2); brim.rotation.x = 0.12; hatG.add(brim);
-      const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.115, 0.1, 24), hm2); crown.position.y = 0.055; hatG.add(crown);
-      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.116, 0.116, 0.02, 24), stdMat('#5a0808')); band.position.y = 0.015; hatG.add(band);
-      this.hatMesh = this.attach('Head', hatG, rel(0, 1.815, 0.02), { shadow: false });
-      // сканер штрихкодов в правой руке
-      const sc = new THREE.Group();
-      const body = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.11, 0.06), stdMat('#1a1a1a', { roughness: 0.4 })); sc.add(body);
-      const head = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.05, 0.08), body.material); head.position.set(0, 0.07, 0.025); sc.add(head);
-      const win = new THREE.Mesh(new THREE.PlaneGeometry(0.06, 0.04), new THREE.MeshBasicMaterial({ color: '#ff2020' })); win.position.set(0, 0.07, 0.066); sc.add(win);
-      this.scanner = sc;
-      this.attach('RightHand', sc, [-0.08, 0, 0.03]);
+      // седые волосы, выглядывающие из-под платка
+      const hairM = new THREE.MeshStandardMaterial({ color: look.hairC, roughness: 0.85 });
+      const fringe = new THREE.Mesh(new THREE.SphereGeometry(0.108, 20, 10, 0, Math.PI * 2, 0, Math.PI * 0.48), hairM); fringe.scale.set(1.04, 0.95, 1.08);
+      this.attach('Head', fringe, rel(0, 1.732, 0.012));
+      // платок в цветочек, завязан под подбородком
+      const scarfM = new THREE.MeshStandardMaterial({ map: scarfTexture(), roughness: 0.9, side: THREE.DoubleSide });
+      const sg = new THREE.Group();
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.124, 28, 16, 0, Math.PI * 2, 0, Math.PI * 0.5), scarfM); cap.scale.set(1.06, 1.06, 1.12); cap.rotation.x = -0.28; sg.add(cap);
+      // боковины платка вокруг лица до подбородка
+      const side = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.105, 0.17, 24, 1, true, Math.PI * 0.32, Math.PI * 1.36), scarfM); side.position.set(0, -0.06, -0.01); sg.add(side);
+      const back = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.16, 16, 1, true), scarfM); back.position.set(0, -0.1, -0.09); back.rotation.x = 0.5; sg.add(back);
+      const knot = new THREE.Mesh(new THREE.SphereGeometry(0.03, 10, 8), scarfM); knot.position.set(0, -0.15, 0.06); sg.add(knot);
+      for (const sx of [-1, 1]) { const tail = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.08, 0.008), scarfM); tail.position.set(sx * 0.025, -0.2, 0.065); tail.rotation.z = sx * 0.35; sg.add(tail); }
+      this.attach('Head', sg, rel(0, 1.745, 0.0), { shadow: false });
+      // деревянная трость с загнутой ручкой в правой руке
+      const wood = new THREE.MeshStandardMaterial({ color: '#5a341a', roughness: 0.55, metalness: 0.05 });
+      const cane = new THREE.Group();
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.016, 0.9, 10), wood); shaft.rotation.x = Math.PI / 2; shaft.position.z = CANE_DIR * 0.4; cane.add(shaft);
+      const crook = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.015, 8, 16, Math.PI), wood); crook.rotation.y = Math.PI / 2; crook.position.set(0, 0.05 * CANE_UP, CANE_DIR * -0.05); cane.add(crook);
+      const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.03, 10), stdMat('#111')); tip.rotation.x = Math.PI / 2; tip.position.z = CANE_DIR * 0.85; cane.add(tip);
+      this.caneMesh = this.attach('RightHand', cane, [-0.08, -0.01, 0.0]);
     }
     if (char === 'tongue') {   // длинный язык до груди
       const pts = [new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, -0.02, 0.05), new THREE.Vector3(0, -0.12, 0.09), new THREE.Vector3(0, -0.24, 0.11), new THREE.Vector3(0, -0.34, 0.12)];
