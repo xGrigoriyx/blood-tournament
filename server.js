@@ -43,8 +43,8 @@ const CHARS = {
             d1: 'Шланг: струя какашек', d2: 'Вонючее облако — оглушает' },
   rat:    { name: 'Крысачел',  color: '#3a6ad0', s1: 'cheese', s2: 'rats',
             d1: 'Бросок сыра', d2: 'Крысиная стая по полу (блок — сидя)' },
-  babka:  { name: 'Бабка',     color: '#e0302a', s1: 'laser',  s2: 'hat', s3: 'receipts',
-            d1: 'Лазер сканера — «пик!»', d2: 'Шляпа-бумеранг', d3: 'Веер чеков' },
+  babka:  { name: 'Бабка',     color: '#e0302a', s1: 'cane',   s2: 'knees',
+            d1: 'Бросок трости — летит и возвращается', d2: 'Удар тростью по коленям — враг падает на колени (блок — сидя)' },
 };
 
 // ---------- Приёмы ----------
@@ -87,6 +87,8 @@ const MOVES = {
   receipts:M({ st: 220, end: 640, cd: 5500 }),
   rats:    M({ st: 200, end: 560, cd: 3200 }),
   hat:     M({ st: 260, end: 680, cd: 4500 }),
+  cane:    M({ st: 240, end: 640, cd: 3000 }),
+  knees:   M({ st: 160, hits: [[160, 300, 8]], end: 640, rng: 125, lvl: 'low', kneel: 1000, push: 50, vel: [80, 260, 320], cd: 3800 }),
   tongue:  M({ st: 260, end: 700, cd: 2600 }),
   bite:    M({ st: 60, hits: [[60, 360, 12]], end: 560, rng: 75, lvl: 'mid', stun: 420, push: 220, vel: [60, 360, 1050], heal: 5, cd: 2600 }),
   teleport:M({ st: 200, end: 640, cd: 3200 }),
@@ -332,6 +334,8 @@ function applyHit(att, def, m, t, opts = {}) {
       def.vy = Math.max(def.vy, Math.max(120, 600 - def.juggle * 110));
       def.vx = dir * push * 1.2;
       react = m.knock ? 'knock' : 'air';
+    } else if (m.kneel && grounded(def)) {   // удар по коленям — падает на колени
+      def.vx = dir * push; def.stunUntil = t + m.kneel; react = 'kneel';
     } else if (m.knock) {
       def.vy = m.sweep ? 280 : 480; def.airHit = true; def.juggle = 9; def.stunUntil = t + 2000; react = m.sweep ? 'swept' : 'knock';
     } else {
@@ -374,6 +378,7 @@ function fireProjectile(p, kind, t) {
   else if (kind === 'cheese') projectiles.push({ id: projId++, owner: p.id, kind, x: p.x + f * 50, y: 160, vx: f * 640, vy: 560, grav: true, dmg: 10, push: 180, w: 30, h: 26, born: t });
   else if (kind === 'rats') projectiles.push({ id: projId++, owner: p.id, kind, x: p.x + f * 60, y: 14, vx: f * 560, vy: 0, dmg: 9, push: 200, w: 70, h: 26, born: t, lvl: 'low', knock: true });
   else if (kind === 'laser') projectiles.push({ id: projId++, owner: p.id, kind, x: p.x + f * 70, y: 140, vx: f * 1300, vy: 0, dmg: 7, push: 140, w: 60, h: 18, born: t });
+  else if (kind === 'cane') projectiles.push({ id: projId++, owner: p.id, kind, x: p.x + f * 55, y: 125, vx: f * 820, vy: 0, dmg: 8, push: 200, w: 60, h: 34, born: t, boomer: true });
   else if (kind === 'hat') projectiles.push({ id: projId++, owner: p.id, kind, x: p.x + f * 50, y: 150, vx: f * 760, vy: 0, dmg: 7, push: 200, w: 46, h: 30, born: t, boomer: true });
   else if (kind === 'ball') projectiles.push({ id: projId++, owner: p.id, kind, x: p.x + f * 55, y: 40, vx: f * 780, vy: 650, grav: true, bounce: true, dmg: 11, push: 260, w: 34, h: 34, born: t });
 }
@@ -389,7 +394,7 @@ function updateAction(p, o, t) {
   else if (m.vel && el > m.vel[1]) p.vx *= 0.8;
 
   switch (p.action) {
-    case 'bolt': case 'scream': case 'spit': case 'ball': case 'laser': case 'hat': case 'cheese': case 'rats': case 'receipts': case 'stink':
+    case 'bolt': case 'scream': case 'spit': case 'ball': case 'laser': case 'hat': case 'cane': case 'cheese': case 'rats': case 'receipts': case 'stink':
       if (el >= m.st && p.hitIdx === 0) { p.hitIdx = 1; fireProjectile(p, p.action, t); }
       break;
     case 'hose':   // очередь из четырёх какашек
@@ -655,7 +660,7 @@ function botThink(p, t) {
   }
   if (dist > 125) {
     if (r < 0.06) { inp.u = 1; setDir(toward); B.plan = ['k']; return; }
-    if (r < 0.13 && t >= p.cd2 && ['slide', 'whip', 'leap', 'whirl', 'hat', 'rats'].includes(C.s2)) { onAttack(p, 's2', t); return; }
+    if (r < 0.13 && t >= p.cd2 && ['slide', 'whip', 'leap', 'whirl', 'hat', 'rats', 'knees'].includes(C.s2) && (C.s2 !== 'knees' || dist < 200)) { onAttack(p, 's2', t); return; }
     if (r < 0.2 && t >= p.cd1) { onAttack(p, 's1', t); return; }
     setDir(toward); return;
   }
@@ -664,7 +669,7 @@ function botThink(p, t) {
   if (r < 0.2) { inp.d = 1; onAttack(p, 'k', t); return; }
   if (r < 0.3) { inp.b = 1; B.next = t + 300; return; }
   if (r < 0.37) { setDir(-toward); return; }
-  if (r < 0.43 && t >= p.cd2 && ['claw', 'whirl', 'slide'].includes(C.s2)) { onAttack(p, 's2', t); return; }
+  if (r < 0.43 && t >= p.cd2 && ['claw', 'whirl', 'slide', 'knees'].includes(C.s2)) { onAttack(p, 's2', t); return; }
   const strings = [['p', 'p', 'k'], ['k', 'k', 'k'], ['p', 'k', 'p'], ['k', 'p', 'p'], ['p', 'p', 's1'], ['p'], ['k'], ['d', 'p']];
   B.plan = strings[Math.floor(Math.random() * strings.length)].slice();
   const first = B.plan.shift();
