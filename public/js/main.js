@@ -8,8 +8,8 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { loadBase, Rig, LOOKS, ballTexture } from './rig.js';
-import { POSE, P, seqPose, mirror, approach, clonePose, walkPose, KEYS } from './poses.js';
-import { buildArena } from './arena.js';
+import { POSE, P, seqPose, mirror, approach, clonePose, walkPose, KEYS, idlePose, walkRate, jumpPose, hitPose, airHitPose, downPose, dizzyPose, victoryPose, styleAttack, springPose, zeroPose } from './poses.js';
+import { ArenaHost } from './arenas.js';
 import { FX, makeRat } from './fx.js';
 import { initAudio, play, sfx, say, toggleMusic, Snd } from './audio.js';
 
@@ -109,7 +109,7 @@ function trackQuality(dtRaw) {
   if (fps < 45 && qLevel > 0) { qLevel--; qGood = 0; applyQuality(); }
   else if (fps > 58 && qLevel < 2 && !qRaised && ++qGood >= 4) { qLevel++; qRaised = true; qGood = 0; applyQuality(); }
 }
-const arena = buildArena(scene);
+const arena = new ArenaHost(scene, { forced: Q.get('arena'), canCycle: () => training });   // арены: arenas.js
 if (qLevel !== 2) applyQuality();
 arena.onThunder = () => {};   // гром в небе без звука
 arena.onJet = (j) => { const d = Math.abs(j.x - camLook.x); if (d < 12) play('fire', 1, 0.11 * (1 - d / 14)); };
@@ -141,6 +141,7 @@ const _cv1 = new THREE.Vector3(), _cv2 = new THREE.Vector3(), _cv3 = new THREE.V
 socket.on('state', s => {
   if (s.queue) lastQueue = s.queue; else s.queue = lastQueue;   // очередь приходит только при изменении
   S = s; recvAt = now();
+  arena.sync(s);   // смена арены по серверу и её название в начале раунда
   if (s.phase !== phase) onPhase(s.phase, phase);
   if (s.round !== lastRound && s.phase === 'intro') newRound(s);
   lastRound = s.round;
@@ -183,14 +184,23 @@ function syncFighters(list) {
 }
 
 const tmpPose = {};
+const NO_STYLE = new Set(['thrown', 'throw', 'grab', 'teleport']);
 function targetPose(v, f, at, t) {
   const pp = now() - phaseAt;
+  const tn = now();
+  // лежит на полу: запоминаем момент падения (для отскока и вставания)
+  const lying = (f.dead && !f.air && f.y <= 3) || (f.down && !f.dead);
+  if (lying) { if (!v.downAt) v.downAt = tn; } else v.downAt = 0;
+  // приземление после обычного прыжка — короткая амортизация
+  if (f.y > 1 && !f.air) v.wasAir = true;
+  else if (f.y <= 0 && v.wasAir) { v.wasAir = false; if (!f.air && !f.down && !f.dead && !f.stun) v.landAt = tn; }
+  const ti = t + (v.id === myId ? 0 : 0.37);   // чтобы двое одинаковых не качались синхронно
   if (f.dead) {
-    if (f.air || f.y > 3) return [P({ rp: -1.25, pv: 0.95 }, POSE.airhit), 7];
-    return [POSE.down, 6];
+    if (f.air || f.y > 3) return [airHitPose(-1000, t, false), 7];
+    return [downPose(tn - v.downAt, true), 8];
   }
   if ((phase === 'roundEnd' || phase === 'matchEnd') && S.roundWinner === f.id && pp > 600 && !f.air)
-    return [v.char === 'ball' || v.char === 'frog' || v.char === 'hair' ? POSE.victory2 : POSE.victory, 6];
+    return [victoryPose(v.char, pp / 1000), 7];
   if (phase === 'intro' && pp < 1500) return [POSE.bow, 5];
   if (f.act === 'thrown') return [seqPose('thrown', at, tmpPose), 18];
   if (f.act === 'whirl') {
@@ -204,50 +214,43 @@ function targetPose(v, f, at, t) {
     if (f.leap) return [P({ fL: [0.28, 0.45, 0.25], fR: [-0.28, 0.45, -0.1], hL: [0.32, 1.72, 0.3], hR: [-0.32, 1.72, 0.3], peL: [1, 0, 0], peR: [-1, 0, 0], sp: 0.1, hy: 0, sy: 0 }, POSE.air), 14];
     return [P({ hip: [0, -0.42, 0], fL: [0.28, 0.084, 0.15], fR: [-0.28, 0.084, -0.15], sp: 0.35, hy: 0, sy: 0 }, POSE.crouch), 14];
   }
-  if (f.act === 'fatality') return [POSE.stance, 10];
+  if (f.act === 'fatality') return [idlePose(v.char, ti), 10];
   if (f.act && KEYS[f.act]) {
     const p = seqPose(f.act, at, tmpPose);
     if (f.y > 2 && !['jpunch', 'jkick'].includes(f.act)) { p.fL[1] += 0.25; p.fR[1] += 0.3; }
-    return [p, 32];
+    else if (!NO_STYLE.has(f.act)) styleAttack(p, v.char);
+    return [p, 40];
   }
-  if (f.air) {
-    const p = P({}, POSE.airhit);
-    p.rp = -0.45 - (1 - clamp(f.vy / 1000, -1, 1)) * 0.55;
-    if (f.react === 'swept') { p.rp = -1.3; p.pv = 0.6; }
-    return [p, 9];
+  if (f.air) return [airHitPose(f.vy, t, f.react === 'swept'), 9];
+  if (f.down) {
+    const el = tn - v.downAt;
+    return [downPose(el, false), el < 380 ? 12 : 22];
   }
-  if (f.down) return [POSE.down, 10];
-  if (f.dizzy) {
-    const p = P({}, POSE.dizzy);
-    p.hdr = Math.sin(t * 3.1) * 0.35; p.ry = Math.sin(t * 1.7) * 0.25; p.hip[0] = Math.sin(t * 2.3) * 0.06; p.sr = Math.sin(t * 2.3) * 0.15;
-    return [p, 6];
-  }
+  if (f.dizzy) return [dizzyPose(t), 6];
   if (f.stun && f.react === 'kneel') return [POSE.kneel, f.rt < 150 ? 30 : 14];
-  if (f.stun) {
-    const r = { high: POSE.hitHigh, mid: POSE.hitMid, low: POSE.hitLow }[f.react] || POSE.hitMid;
-    return [r, f.rt < 120 ? 40 : 12];
+  if (f.stun) return [hitPose(f.react, f.rt, f.combo % 2 ? -1 : 1), f.rt < 90 ? 45 : 14];
+  if (f.bst || f.block) {
+    const p = P({}, f.crouch ? POSE.cblock : POSE.block);
+    if (f.bst) { p.hip[2] -= 0.04; p.sp += 0.06; p.hdp += 0.08; }   // удар в блок — вдавливает
+    else p.hip[1] += Math.sin(ti * 6) * 0.008;
+    return [p, 28];
   }
-  if (f.bst || f.block) return [f.crouch ? POSE.cblock : POSE.block, 28];
-  if (f.crouch) return [POSE.crouch, 16];
+  if (f.crouch) {
+    const p = P({}, POSE.crouch); const br = Math.sin(ti * 2.4);
+    p.hip[1] += br * 0.01; p.sp -= br * 0.02; p.hL[1] += br * 0.01; p.hR[1] += br * 0.01;
+    return [p, 18];
+  }
   if (f.y > 1) {
-    const p = P({}, POSE.air);
-    if (Math.abs(f.vx) > 50) {
-      const prog = clamp((1000 - f.vy) / 2000, 0, 1);
-      p.rp = (f.vx * f.facing > 0 ? 1 : -1) * prog * TAU; p.pv = 0.85;
-      p.fL = [0.12, 0.75, 0.25]; p.fR = [-0.12, 0.75, 0.15]; p.hL = [0.2, 1.15, 0.4]; p.hR = [-0.2, 1.15, 0.4];
-      return [p, 40];
-    }
-    return [p, 14];
+    const flip = Math.abs(f.vx) > 50 ? (f.vx * f.facing > 0 ? 1 : -1) : 0;
+    return [jumpPose(f.vy, flip, clamp((1000 - f.vy) / 2000, 0, 1)), flip ? 40 : 18];
   }
   if (f.dash) return [f.dash > 0 ? POSE.dashF : POSE.dashB, 18];
+  if (v.landAt && tn - v.landAt < 110) return [POSE.land, 32];
   if (Math.abs(f.vx) > 10) {
     const dir = Math.sign(f.vx) * f.facing;
-    return [walkPose(v.walkPh, dir), 14];
+    return [walkPose(v.walkPh, dir, v.char), 16];
   }
-  const p = P({}, POSE.stance);
-  const br = Math.sin(t * 2.6);
-  p.hip[1] += br * 0.012; p.hL[1] += br * 0.012; p.hR[1] += br * 0.01; p.sp += br * 0.015;
-  return [p, 10];
+  return [idlePose(v.char, ti), 10];
 }
 
 function updateFighters(dt, t) {
@@ -268,13 +271,14 @@ function updateFighters(dt, t) {
     if (Math.abs(tx - v.x) > 1.2) v.x = tx;
     v.x += (tx - v.x) * Math.min(1, dt * 18);
     v.y += (ty - v.y) * Math.min(1, dt * 20);
-    if (Math.abs(f.vx) > 10 && !f.act) v.walkPh += dt * 9;
+    if (Math.abs(f.vx) > 10 && !f.act) v.walkPh += dt * Math.min(16, Math.abs(f.vx) * 0.055) * walkRate(v.char);   // темп шагов по скорости
     let [pose, k] = targetPose(v, f, at, t);
     let dx = 0, dy = 0, sq = null, hide = false;
     if (v.ov) { pose = v.ov.pose || pose; k = v.ov.k || k; dx = v.ov.dx || 0; dy = v.ov.dy || 0; sq = v.ov.sq; hide = v.ov.hide; }
     let tgt = f.facing < 0 ? mirror(pose) : P({}, pose);
     tgt.hdy += (f.facing > 0 ? -0.7 : 0.7) * (tgt.rp < -1 ? 0.3 : 1);
-    approach(v.cur, tgt, 1 - Math.exp(-k * dt));
+    if (!v.vel) v.vel = zeroPose();
+    springPose(v.cur, v.vel, tgt, k * 1.6, Math.min(dt, 0.1));   // пружинное смешивание поз (без рывков скорости)
     const rig = v.rig;
     rig.root.scale.setScalar(rig.look.scale);
     // плавный разворот (через сторону камеры)
@@ -998,7 +1002,7 @@ function updatePreview(dt, t) {
   if (previewMove && previewT < 800) pose = seqPose(previewMove, previewT, {});
   else {
     if (previewT > 2600) { previewMove = PREVIEW_MOVES[Math.floor(Math.random() * PREVIEW_MOVES.length)]; previewT = 0; }
-    pose = P({}, POSE.stance); const br = Math.sin(t * 2.6); pose.hip[1] += br * 0.012; pose.hL[1] += br * 0.012;
+    pose = idlePose(previewRig.char, t);
   }
   pose = P({}, pose); pose.hdy -= 0.5;
   approach(previewRig.cur, pose, 1 - Math.exp(-25 * dt));
@@ -1009,7 +1013,7 @@ function startGame(vsBot, mode) {
   training = mode === 'training';
   try { localStorage.setItem('btChar', chosen); localStorage.setItem('btName', name); } catch (e) {}
   socket.emit('join', { name, char: chosen, vsBot, mode });
-  if (training) $('hint').innerHTML = 'ТРЕНИРОВКА · <b>T</b> — режим манекена (стоит / блок / сидя / прыгает / дерётся) · здоровье восстанавливается · шкала всегда полная · <b>Y</b> смертельный удар · <b>Esc</b> — выход в меню';
+  if (training) $('hint').innerHTML = 'ТРЕНИРОВКА · <b>T</b> — режим манекена (стоит / блок / сидя / прыгает / дерётся) · здоровье восстанавливается · шкала всегда полная · <b>Y</b> смертельный удар · <b>N</b> — сменить арену · <b>Esc</b> — выход в меню';
   $('lobby').style.display = 'none';
   $('hint').style.display = 'block'; $('queue').style.display = 'block'; $('musicBtn').style.display = 'block';
   joined = true;

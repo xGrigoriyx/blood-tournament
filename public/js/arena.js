@@ -537,7 +537,7 @@ export function buildArena(scene) {
     S2.next -= dt;
     if (S2.next <= 0) {
       S2.next = rnd(5, 12); S2.flash = 1;
-      if (S2.line) scene.remove(S2.line);
+      if (S2.line) { scene.remove(S2.line); S2.line.geometry.dispose(); S2.line.material.dispose(); }   // не копим геометрии молний
       const pts = []; let x = rnd(-60, 60), y = 60;
       while (y > 8) { pts.push(new THREE.Vector3(x, y, -100)); x += rnd(-6, 6); y -= rnd(3, 7); }
       S2.line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: '#e0d8ff', transparent: true, fog: false }));
