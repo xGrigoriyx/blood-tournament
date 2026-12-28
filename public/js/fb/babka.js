@@ -17,16 +17,6 @@ const cl = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
 const sm = (x) => { x = cl(x); return x * x * (3 - 2 * x); };
 const eo = (x) => { x = cl(x); return 1 - (1 - x) * (1 - x) * (1 - x); };
 
-// --- общие геометрии и материалы (переиспользуются, не удаляются при очистке) ---
-const GEO = { cyl: new THREE.CylinderGeometry(1, 1, 1, 8), sph: new THREE.SphereGeometry(1, 12, 8), box: new THREE.BoxGeometry(1, 1, 1) };
-for (const g of Object.values(GEO)) g.userData.keep = true;
-const MAT = {
-  bone: new THREE.MeshBasicMaterial({ color: '#f4f8ff', transparent: true, opacity: 0.95, depthTest: false, depthWrite: false }),
-  crack: new THREE.MeshBasicMaterial({ color: '#ff1a1a', transparent: true, opacity: 0.95, depthTest: false, depthWrite: false }),
-  marrow: new THREE.MeshBasicMaterial({ color: '#c01010', transparent: true, opacity: 0.9, depthTest: false, depthWrite: false }),
-  hide: new THREE.MeshBasicMaterial({ visible: false }),
-};
-
 // плавные часы постановки: монотонные, без рывков при неровном приходе пакетов
 function clock(k) {
   const s = k.st;
@@ -70,62 +60,6 @@ function setCane(k, dir, rev, sharp, hb = 'RightHand') {
   c.visible = true;
 }
 const caneTip = (k, len = 0.84) => k.bone(k.A, k.st.hb || 'RightHand').addScaledVector(k.st.caneDir || V3(k.dirx, 0, 0), len);
-
-// --- перелом голени под рентгеном (своя накладка поверх костей рентгена) ---
-function legStart(k, s, x0, dur) {
-  const xg = k.scene.children.slice().reverse().find(o => o.isGroup && o.renderOrder === 999 && o.children.length >= 22);
-  const legIdx = s.leg === 'Left' ? 6 : 8;   // звено «голень» в рентгене — прячем, рисуем своё сломанное
-  if (xg) { xg.children[legIdx].material = MAT.hide; s.xg = xg; }
-  const g = k.track(new THREE.Group()); g.renderOrder = 1001;
-  const mk = (geo, mat) => { const m = new THREE.Mesh(geo, mat); m.renderOrder = 1001; m.frustumCulled = false; g.add(m); return m; };
-  s.L = { g, x0, dur, up: mk(GEO.cyl, MAT.bone), lo: mk(GEO.cyl, MAT.bone), fib: mk(GEO.cyl, MAT.bone), pat: mk(GEO.sph, MAT.bone), mar: mk(GEO.sph, MAT.marrow),
-    cracks: [0, 1, 2, 3, 4].map(() => mk(GEO.box, MAT.crack)), shards: [0, 1, 2, 3].map(() => ({ m: mk(GEO.box, MAT.bone), v: V3(0, 0, 0), p: V3(0, 0, 0) })), br: 0 };
-}
-function segMesh(m, a, b, r) {
-  const len = a.distanceTo(b); if (len < 1e-3) { m.visible = false; return; }
-  m.visible = true; m.position.lerpVectors(a, b, 0.5);
-  m.quaternion.setFromUnitVectors(_up, _c.copy(b).sub(a).normalize()); m.scale.set(r, len, r);
-}
-function legUpdate(k, s, el) {
-  const L = s.L; if (!L) return;
-  const t = el - L.x0;
-  if (t > L.dur) { k.untrack(L.g); s.L = null; return; }
-  const fade = cl(t / 80) * cl((L.dur - t) / 120);
-  for (const m of [MAT.bone, MAT.crack, MAT.marrow]) m.opacity = 0.95 * fade;
-  const knee = k.bone(k.V, s.leg + 'Leg'), ank = k.bone(k.V, s.leg + 'Foot');
-  const fw = V3(-k.dirx, 0, 0);                         // «вперёд» для жертвы — к бабке
-  const brk = cl((t - L.dur * 0.42) / 160);           // момент перелома
-  const B = knee.clone().lerp(ank, 0.4);
-  const side = V3(0, 0, 1);
-  const up0 = B.clone().addScaledVector(fw, -0.035 * brk).addScaledVector(side, 0.02 * brk);
-  const lo0 = B.clone().addScaledVector(fw, 0.06 * brk).addScaledVector(side, -0.03 * brk).add(V3(0, -0.02 * brk, 0));
-  segMesh(L.up, knee, up0, 0.022);
-  segMesh(L.lo, lo0, ank, 0.022);
-  segMesh(L.fib, knee.clone().addScaledVector(fw, -0.03).add(V3(0, -0.03, 0)), ank.clone().addScaledVector(fw, -0.02), 0.009);
-  L.mar.position.copy(up0); L.mar.scale.setScalar(0.024 * brk + 0.001);
-  // коленная чашечка: перед коленом, при переломе выскакивает вбок и вверх
-  L.pat.position.copy(knee).addScaledVector(fw, 0.06 + 0.05 * brk).add(V3(0, 0.02 + 0.07 * brk, 0.03 + 0.07 * brk));
-  L.pat.scale.set(0.032, 0.036, 0.022); L.pat.rotation.z = brk * 1.4;
-  L.cracks.forEach((c, i) => {
-    const a = i * 1.3 + 0.4;
-    c.position.copy(i < 3 ? B : knee).add(V3(Math.cos(a) * 0.03, Math.sin(a) * 0.03, 0.03));
-    c.rotation.set(0, 0, a); c.scale.set(0.07 * brk, 0.006, 0.006);
-  });
-  if (brk > 0 && !L.br) {
-    L.br = 1;
-    for (const sh of L.shards) { sh.p.copy(B); sh.v.set(k.rnd(-0.6, 0.6) + fw.x * 0.6, k.rnd(0.2, 1.2), k.rnd(0.3, 1.0)); }
-    // прячем трещины рентгена у черепа (кость перелома у нас — колено)
-    if (s.xg) s.xg.children.slice(22).forEach(c => { c.material = MAT.hide; });
-  }
-  for (const sh of L.shards) {
-    sh.m.visible = L.br > 0;
-    if (!L.br) continue;
-    const dt = s.dt * slowAt(el);
-    sh.v.y -= 3 * dt; sh.p.addScaledVector(sh.v, dt);
-    sh.m.position.copy(sh.p); sh.m.scale.set(0.016, 0.006, 0.006); sh.m.rotation.x += dt * 9; sh.m.rotation.z += dt * 7;
-  }
-  if (s.xg && L.br) s.xg.children.slice(22).forEach(c => { c.material = MAT.hide; });
-}
 
 // --- позы бабки (для бойца, смотрящего вправо; трость в hR) ---
 const B_SHAKE = (tt) => P({ hip: [0, -0.12, -0.04], sp: 0.38, hdp: -0.45, hR: [-0.16, 1.86 + 0.07 * Math.sin(tt * 22), 0.2], peR: [-1, 0, 0], hL: [0.12, 1.02, 0.3], peL: [1, -0.3, 0], hy: -0.2, sy: 0, fL: [0.13, 0.084, 0.16], fR: [-0.13, 0.084, -0.12] });
@@ -185,7 +119,7 @@ export default {
       at(s, el, 850, 'kneeHit', () => {
         k.hit(knee, '#ffd080', 0.55); k.crunch(knee, 1); k.hurt(); k.play('babka_hit2', 1, 1);
         k.blood(knee, V3(D, 0.3, 0.4), 30, 2.6, 1.1); k.fx.shock(knee, 1.0, '#ffe0a0', 0.35);
-        k.xray(s.leg + 'Leg', 1080, 'КОЛЕНО ВДРЕБЕЗГИ!'); legStart(k, s, el, 1080);
+        k.xray(s.leg + 'Leg', 1080, 'КОЛЕНО ВДРЕБЕЗГИ!');   // перелом голени рисует сам рентген (js/xray.js)
       });
       at(s, el, 850 + 454, 'kneeBreak', () => {
         k.crunch(knee, 3); k.sfx('crack'); k.blood(knee, V3(D, 0.6, 0.6), 45, 3.2, 1.2); k.fx.mist(knee, 4, '#7a0000', 0.5);
@@ -295,7 +229,6 @@ export default {
       }
     }
     if (cdir) setCane(k, cdir.normalize(), rev, sharp, s.hb);
-    legUpdate(k, s, el);
     return { ap: late ? armsFix(P({}, ap), D) : ap, vp, ak, vk, adx, vdx, vdy, vsq, cam, xcam: false };
   }
 };

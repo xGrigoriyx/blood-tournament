@@ -27,14 +27,6 @@ function gear(k) {
   // мяч
   const ball = new T.Mesh(keep(new T.SphereGeometry(0.115, 18, 12)), new T.MeshStandardMaterial({ map: ballTexture(), roughness: 0.45 }));
   ball.castShadow = true;
-  // осколки кости и трещины для перелома колена (поверх рентгена)
-  const boneM = new T.MeshBasicMaterial({ color: '#f4f8ff', transparent: true, opacity: 0.95, depthTest: false, depthWrite: false });
-  const crackM = new T.MeshBasicMaterial({ color: '#ff2020', transparent: true, opacity: 0.95, depthTest: false, depthWrite: false });
-  const knee = new T.Group();
-  const shG = keep(new T.ConeGeometry(0.02, 0.11, 6)), crG = keep(new T.BoxGeometry(1, 1, 1));
-  const shards = [], cracks = [];
-  for (let i = 0; i < 3; i++) { const m = new T.Mesh(shG, boneM); m.renderOrder = 1001; m.frustumCulled = false; knee.add(m); shards.push(m); }
-  for (let i = 0; i < 7; i++) { const m = new T.Mesh(crG, crackM); m.renderOrder = 1002; m.frustumCulled = false; knee.add(m); cracks.push({ m, a: i * 0.9 + 0.3, l: 0.04 + (i % 3) * 0.02 }); }
   // ворота с сеткой
   const goal = new T.Group();
   const postM = new T.MeshStandardMaterial({ color: '#ffffff', roughness: 0.3, emissive: '#333333' });
@@ -53,7 +45,7 @@ function gear(k) {
   plane(2 * W, H, D, H / 2, 0, Math.PI / 2);          // задняя сетка
   plane(D, H, D / 2, H / 2, -W, 0); plane(D, H, D / 2, H / 2, W, 0);   // бока
   plane(D, 2 * W, D / 2, H, 0, Math.PI / 2, Math.PI / 2);              // крыша
-  G = { ball, knee, shards, cracks, goal, net };
+  G = { ball, goal, net };
   return G;
 }
 
@@ -137,7 +129,6 @@ export default {
     if (!st.init) {
       st.init = true; st.texts = []; st.shot = -1;
       k.track(g.ball); g.ball.visible = true; g.ball.scale.setScalar(1);
-      g.knee.visible = false; k.track(g.knee);
       g.goal.visible = false; k.track(g.goal);
       st.leg = d > 0 ? 'RightLeg' : 'LeftLeg';          // передняя нога жертвы
     }
@@ -190,7 +181,6 @@ export default {
       });
       at(1410, 'kneeBreak', () => {
         const p = k.bone(V, st.leg); k.crunch(p, 3); k.blood(p, v3(-d * 0.4, 0.6, 0.4), 45, 2.8, 0.7); k.redFlash(0.5);
-        g.knee.visible = true; st.kneeT = el;
       });
       at(1600, 'kneel', () => { k.sfx('thud'); k.hurt(); k.fx.dust(v3(V.x, 0.05, 0), 6, '#8a7a70', 0.6, 1); });
       slow = el < 990 ? 0.8 : el < 1650 ? 0.2 : 0.45;
@@ -353,17 +343,6 @@ export default {
     // мяч
     if (bp) { g.ball.position.copy(bp); g.ball.rotation.z -= 0.25 * d; g.ball.rotation.x += 0.07; }
     g.ball.visible = !!bp && el < 6650;
-    // осколки кости у колена
-    if (g.knee.visible) {
-      const u = el - (st.kneeT || el);
-      if (u > 560 || !k.xrayOn()) g.knee.visible = false;
-      else {
-        const kp = k.bone(V, st.leg), s = Math.min(1, u / 90);
-        g.knee.position.copy(kp);
-        g.shards.forEach((m, i) => { m.position.set(-d * (0.02 + 0.03 * i) * s, (i - 1) * 0.03, 0.05); m.rotation.set(0, 0, (d > 0 ? 1 : -1) * (1.2 + 0.5 * i)); m.scale.setScalar(s); });
-        g.cracks.forEach(c => { c.m.position.set(Math.cos(c.a) * 0.05, Math.sin(c.a) * 0.05, 0.06); c.m.rotation.z = c.a; c.m.scale.set(c.l * s, 0.006, 0.006); });
-      }
-    }
     k.slow(DBG.__fbScrub != null ? 1 : slow);
     const cut = shot !== st.shot && shot !== 12; st.shot = shot;
     st.camP = cam.pos;
