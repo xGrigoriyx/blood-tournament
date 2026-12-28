@@ -102,6 +102,8 @@ const MOVES = {
   buttslam: M({ st: 180, end: 2000, cd: 3600 }),
   slide:   M({ st: 80, hits: [[80, 430, 10]], end: 720, rng: 80, lvl: 'low', knock: true, sweep: true, push: 220, vel: [60, 430, 760], cd: 3200 }),
 };
+// арены (клиент: public/js/arenas.js); на каждый матч — следующая из перемешанного круга
+const ARENAS = ['temple', 'pit', 'junk', 'forest'];
 const NORMALS = new Set(['jab', 'cross', 'kfin', 'knee', 'kick', 'kick2', 'spin', 'elbow', 'upper', 'sweep', 'rh', 'over']);
 
 // ---------- Комната: свой бой, своя очередь (общая арена или тренировка) ----------
@@ -116,6 +118,12 @@ let match = null;
 let projectiles = [];
 let projId = 1;
 let botN = 0;
+let arenaBag = [];     // перемешанный круг арен: все по разу, затем новый круг
+function nextArena() {
+  if (process.env.TEST_ARENA) return process.env.TEST_ARENA;
+  if (!arenaBag.length) arenaBag = ARENAS.slice().sort(() => Math.random() - 0.5);
+  return arenaBag.shift();
+}
 
 const T0 = Date.now(), SLOW = +process.env.TEST_SLOW || 1;
 function now() { return SLOW === 1 ? Date.now() : T0 + (Date.now() - T0) / SLOW; }
@@ -139,7 +147,7 @@ function startMatchIfPossible() {
   fighters = [queue[0], queue[1]];
   const [a, b] = fighters.map(id => players[id]);
   a.wins = process.env.TEST_FINISH ? 1 : 0; b.wins = a.wins; a.meter = 0; b.meter = 0; a.fbUsed = false; b.fbUsed = false;
-  match = { round: 0, phase: 'intro', phaseUntil: 0, timer: ROUND_TIME, winner: null, roundWinner: null, finisher: null, cine: null, freezeUntil: 0 };
+  match = { round: 0, phase: 'intro', phaseUntil: 0, timer: ROUND_TIME, winner: null, roundWinner: null, finisher: null, cine: null, freezeUntil: 0, arena: nextArena() };
   startRound();
   emit('feed', `⚔️ Бой: ${a.name} против ${b.name}`);
 }
@@ -758,6 +766,7 @@ interval = setInterval(() => {
       cine: match && match.cine ? { by: match.cine.by, victim: match.cine.victim, el: t - match.cine.t } : null,
       freeze: match ? t < match.freezeUntil : false,
       roundWinner: match ? match.roundWinner : null,
+      arena: match ? match.arena : null,
     });
   }
 }, 1000 / TICK);
