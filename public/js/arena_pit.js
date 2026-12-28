@@ -80,7 +80,7 @@ export function buildPit(root) {
 
   // мост: настил
   const deckTex = canvasTex(1024, 512, bridgeStone, [10, 2]);
-  const deckMat = new THREE.MeshStandardMaterial({ map: deckTex, normalMap: normalFromTex(deckTex, 5, [10, 2]), roughness: 0.75, metalness: 0.05, color: '#b8aea6' });
+  const deckMat = new THREE.MeshStandardMaterial({ map: deckTex, normalMap: normalFromTex(deckTex, 5, [10, 2]), roughness: 0.62, metalness: 0.05, color: '#b8aea6' });
   const DZ0 = -2.4, DZ1 = 2.6;   // мост по глубине (бойцы стоят на z = 0)
   const deck = new THREE.Mesh(new THREE.BoxGeometry(70, 0.8, DZ1 - DZ0), deckMat);
   deck.position.set(0, -0.4, (DZ0 + DZ1) / 2); deck.receiveShadow = true; root.add(deck);
@@ -215,7 +215,7 @@ export function buildPit(root) {
     pitLight.intensity = 30 + Math.sin(t * 1.3) * 6;
     nextFlash -= dt;
     if (nextFlash <= 0) { nextFlash = rnd(7, 14); flash = 1; A.onThunder && A.onThunder(); }
-    if (flash > 0) { flash -= dt * 2.2; hemi.intensity = 0.7 + Math.max(0, flash) * (Math.random() < 0.7 ? 2.2 : 0.6); } else hemi.intensity = 0.7;
+    if (flash > 0) { flash -= dt * 2.2; hemi.intensity = (hemi.userData.base ?? 0.7) + Math.max(0, flash) * (Math.random() < 0.7 ? 2.2 : 0.6); } else hemi.intensity = (hemi.userData.base ?? 0.7);
   };
   return A;
 }

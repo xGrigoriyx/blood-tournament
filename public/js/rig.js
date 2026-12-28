@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { COSTUME, restyle, clothMaterial } from './costume.js';
+import { enhanceMaterial, makeBlob } from './gfx.js';
 
 let BASE = null;
 const BASES = {};
@@ -300,7 +301,7 @@ export class Rig {
       const src = o.material;
       let m = src.clone();
       const mn = src.name;
-      if (this.custom) { m.userData.base = m.color.clone(); o.material = m; this.mats.push(m); return; }
+      if (this.custom) { m.userData.base = m.color.clone(); if (/body/i.test(n)) m.userData.skin = true; o.material = m; this.mats.push(m); return; }
       // светящиеся глаза (громовержец, вампир) — не мигают вместе с телом
       if (/Eye/.test(n) && look.eyeGlow) { m.emissive = new THREE.Color(look.eyeGlow); m.emissiveIntensity = look.eyeGlowK || 1.5; o.material = m; return; }
       // костюм: перекрой и раскраска одежды по слоям (см. costume.js)
@@ -338,6 +339,7 @@ export class Rig {
         // кожа: мягкий тёплый отсвет по краям (имитация подповерхностного рассеивания)
         mm = new THREE.MeshPhysicalMaterial({ map: m.map, normalMap: m.normalMap, color: m.color, roughness: 0.58, metalness: 0,
           sheen: 0.35, sheenRoughness: 0.65, sheenColor: new THREE.Color(look.sss || '#ff6a4a') });
+        mm.userData.skin = true;
       }
       if (/Outfit/.test(mn) && !frog) {   // ткань: мягкий блеск по краям
         mm = new THREE.MeshPhysicalMaterial({ map: m.map, normalMap: m.normalMap, color: m.color, roughness: Math.max(0.6, m.roughness || 0.8), metalness: 0, sheen: 0.6, sheenRoughness: 0.5, sheenColor: new THREE.Color('#ffffff') });
@@ -416,6 +418,10 @@ export class Rig {
     this.extras = [];
     this.buildExtras(char);
     scene.add(this.root);
+    // графика: контровой свет, кожа (рассеяние, поры) — см. gfx.js; контактная тень под ногами
+    const fxm = (o) => { if (o.isMesh && o.material) for (const mt of [].concat(o.material)) enhanceMaterial(mt, mt.userData.skin ? 'skin' : 'other'); };
+    this.root.traverse(fxm); for (const e of this.extras) e.mesh.traverse(fxm);
+    this.blob = makeBlob(); this.blob.visible = false; scene.add(this.blob);
     this.flash = 0;
     this.headScale = 1;
     this.headless = false;
@@ -785,7 +791,7 @@ export class Rig {
     }
   }
 
-  setVisible(v) { this.root.visible = v; for (const e of this.extras) e.mesh.visible = v && !(e.hideWithHead && this.headless); }
+  setVisible(v) { this.root.visible = v; for (const e of this.extras) e.mesh.visible = v && !(e.hideWithHead && this.headless); if (this.blob && !v) this.blob.visible = false; }
 
   // ---------- применение позы ----------
   // P: поза в координатах корня (уже отражённая), wx/wy — положение в мире, yaw — поворот корня
@@ -895,6 +901,21 @@ export class Rig {
     }
     if (this.arcs) this.updateArcs();
     if (this.skirt) this.updateSkirt();
+    if (this.blob) this.updateBlob();
+  }
+
+  // контактная тень: пятно между стоп, бледнеет и сжимается в прыжке
+  updateBlob() {
+    const B = this.bones, b = this.blob;
+    B.LeftFoot.getWorldPosition(_v); B.RightFoot.getWorldPosition(_v2);
+    const h = Math.min(_v.y, _v2.y), k = Math.max(0, 1 - Math.max(0, h - 0.12) * 1.6);
+    b.visible = this.root.visible && k > 0.02;
+    if (!b.visible) return;
+    const sx = Math.abs(_v.x - _v2.x), sz = Math.abs(_v.z - _v2.z);
+    b.position.set((_v.x + _v2.x) / 2, 0.012, (_v.z + _v2.z) / 2);
+    const s = this.root.scale.x * (0.55 + 0.45 * k);
+    b.scale.set(s * 0.75 + sx, 1, s * 0.5 + sz);
+    b.material.opacity = k;
   }
 
   // юбка как ткань: ниже любой точки ноги ткань не может быть ближе к центру (свисает с колена «шатром»),
@@ -1004,6 +1025,7 @@ export class Rig {
   dispose() {
     this.scene.remove(this.root);
     if (this.hose) this.scene.remove(this.hose);
+    if (this.blob) { this.scene.remove(this.blob); this.blob.material.dispose(); }
     for (const e of this.extras) this.scene.remove(e.mesh);
   }
 }

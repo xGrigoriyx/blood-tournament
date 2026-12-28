@@ -3,7 +3,6 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
@@ -11,6 +10,7 @@ import { loadBase, Rig, LOOKS, ballTexture } from './rig.js';
 import { POSE, P, seqPose, mirror, approach, clonePose, walkPose, KEYS, idlePose, walkRate, jumpPose, hitPose, airHitPose, downPose, dizzyPose, victoryPose, styleAttack, springPose, zeroPose } from './poses.js';
 import { ArenaHost } from './arenas.js';
 import { FX, makeRat } from './fx.js';
+import { XrayView, xrayMats, xrayAssets } from './xray.js';
 import { FB_MODS } from './fb/index.js';
 import { initAudio, play, sfx, say, toggleMusic, Snd } from './audio.js';
 
@@ -28,9 +28,9 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.autoUpdate = false;   // карта теней обновляется вручную (см. shadowEvery)
 let shadowEvery = 1, shadowFrame = 0;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;   // в three 0.187 PCF уже мягкий (диск Фогеля, shadow.radius)
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.2;
+renderer.toneMappingExposure = 1.2;   // тон-маппинг композитора делает проход post (exposure)
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 $('view').appendChild(renderer.domElement);
 const scene = new THREE.Scene();
@@ -54,38 +54,58 @@ try {
 } catch (e) { gtao = null; }
 const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.55, 0.45, 1.0);
 composer.addPass(bloom);
-// экранные эффекты: хроматическая аберрация, обесцвечивание при нокауте, красный тон, зерно
+// экранные эффекты и финальный цвет в одном проходе (вместо отдельного OutputPass — на один полноэкранный проход меньше):
+// радиальное размытие, хроматическая аберрация, обесцвечивание, красный тон, «глубина резкости» по краям кадра
+// в постановках → тон-маппинг ACES → цветокоррекция (контраст, насыщенность, холодные тени/тёплые света) → виньетка, зерно, sRGB
 const post = new ShaderPass({
-  uniforms: { tDiffuse: { value: null }, chroma: { value: 0 }, desat: { value: 0 }, tint: { value: new THREE.Color(1, 0, 0) }, tintK: { value: 0 }, time: { value: 0 }, zoom: { value: 0 } },
+  uniforms: { tDiffuse: { value: null }, chroma: { value: 0 }, desat: { value: 0 }, tint: { value: new THREE.Color(1, 0, 0) }, tintK: { value: 0 }, time: { value: 0 }, zoom: { value: 0 },
+    exposure: { value: 1.1 }, dof: { value: 0 }, aspect: { value: 16 / 9 } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: `uniform sampler2D tDiffuse; uniform float chroma, desat, tintK, time, zoom; uniform vec3 tint; varying vec2 vUv;
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float chroma, desat, tintK, time, zoom, exposure, dof, aspect; uniform vec3 tint; varying vec2 vUv;
     float rnd(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233)) + time) * 43758.5453); }
+    vec3 tap(vec2 uv, vec2 off){ return vec3(texture2D(tDiffuse, uv + off).r, texture2D(tDiffuse, uv).g, texture2D(tDiffuse, uv - off).b); }
+    vec3 pfRRT(vec3 v){ vec3 a = v * (v + 0.0245786) - 0.000090537; vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081; return a / b; }
+    vec3 aces(vec3 c){
+      const mat3 I = mat3(vec3(0.59719, 0.07600, 0.02840), vec3(0.35458, 0.90834, 0.13383), vec3(0.04823, 0.01566, 0.83777));
+      const mat3 O = mat3(vec3(1.60475, -0.10208, -0.00327), vec3(-0.53108, 1.10813, -0.07276), vec3(-0.07367, -0.00605, 1.07602));
+      return clamp(O * pfRRT(I * (c / 0.6)), 0.0, 1.0); }
+    vec3 srgb(vec3 c){ return mix(c * 12.92, 1.055 * pow(c, vec3(0.41666)) - 0.055, step(0.0031308, c)); }
     void main(){
       vec2 d = vUv - 0.5; float r = length(d);
       vec3 c = vec3(0.0);
-      // радиальное размытие при сильном ударе
-      for (int i = 0; i < 4; i++) { float k = 1.0 - zoom * float(i) * 0.012; vec2 uv = 0.5 + d * k;
-        vec2 off = d * chroma * r;
-        c += vec3(texture2D(tDiffuse, uv + off).r, texture2D(tDiffuse, uv).g, texture2D(tDiffuse, uv - off).b); }
-      c *= 0.25;
-      float g = dot(c, vec3(0.299, 0.587, 0.114));
+      vec2 off = d * chroma * r;
+      if (dof > 0.01) {
+        // постановка: края кадра размыты (дешёвая глубина резкости), 8 отсчётов по диску
+        float bl = dof * smoothstep(0.16, 0.55, r) * 0.009;
+        for (int i = 0; i < 8; i++) { float a = float(i) * 2.39996 + rnd(vUv) * 0.6; float rr = sqrt((float(i) + 0.5) / 8.0);
+          float k = 1.0 - zoom * float(i / 2) * 0.012;
+          c += tap(0.5 + d * k + vec2(cos(a) / aspect, sin(a)) * rr * bl, off); }
+        c *= 0.125;
+      } else {
+        // радиальное размытие при сильном ударе
+        for (int i = 0; i < 4; i++) { float k = 1.0 - zoom * float(i) * 0.012; c += tap(0.5 + d * k, off); }
+        c *= 0.25;
+      }
+      float g = dot(c, vec3(0.2126, 0.7152, 0.0722));
       c = mix(c, vec3(g), desat);
       c = mix(c, c * tint * 1.6, tintK);
-      // цветокоррекция: контраст, холодные тени и тёплые света
-      float lum = dot(c, vec3(0.299, 0.587, 0.114));
-      c = mix(c, c * vec3(0.86, 0.95, 1.12), (1.0 - smoothstep(0.0, 0.35, lum)) * 0.35);
-      c = mix(c, c * vec3(1.1, 0.98, 0.86), smoothstep(0.45, 1.0, lum) * 0.3);
-      c = (c - 0.5) * 1.08 + 0.5;
-      c *= 1.0 - smoothstep(0.45, 0.95, r) * 0.35;
-      c += (rnd(vUv) - 0.5) * 0.025;
+      // тон-маппинг (линейный HDR -> экран)
+      c = srgb(aces(c * exposure));
+      // цветокоррекция в гамме экрана
+      float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+      float sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+      c = mix(vec3(l), c, 0.96 - sat * 0.16);                                 // приглушить кислотные цвета, без серости
+      c *= mix(vec3(0.95, 0.985, 1.05), vec3(1.035, 1.0, 0.955), smoothstep(0.08, 0.7, l));   // холодные тени, тёплые света
+      c = mix(c, c * c * (3.0 - 2.0 * c), 0.22);                              // мягкая S-кривая контраста
+      c *= 1.0 - smoothstep(0.42, 0.98, r) * 0.3;                             // виньетка
+      c += (rnd(vUv) - 0.5) * 0.022 * (1.0 - l * 0.6);                        // плёночное зерно, слабее в светах
       gl_FragColor = vec4(c, 1.0);
     }`,
 });
 composer.addPass(post);
-composer.addPass(new OutputPass());
 const PF = { chroma: 0, zoom: 0, desat: 0, desatT: 0, fov: 0 };
 function resize() {
-  renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight);
+  renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight); post.uniforms.aspect.value = innerWidth / innerHeight;
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
 }
 addEventListener('resize', resize); resize();
@@ -112,11 +132,11 @@ function trackQuality(dtRaw) {
   if (fps < 45 && qLevel > 0) { qLevel--; qGood = 0; applyQuality(); }
   else if (fps > 58 && qLevel < 2 && !qRaised && ++qGood >= 4) { qLevel++; qRaised = true; qGood = 0; applyQuality(); }
 }
-const arena = new ArenaHost(scene, { forced: Q.get('arena'), canCycle: () => training });   // арены: arenas.js
+const arena = new ArenaHost(scene, { forced: Q.get('arena'), canCycle: () => training, renderer });   // арены: arenas.js
 if (qLevel !== 2) applyQuality();
 arena.onThunder = () => {};   // гром в небе без звука
 arena.onJet = (j) => { const d = Math.abs(j.x - camLook.x); if (d < 12) play('fire', 1, 0.11 * (1 - d / 14)); };
-{ const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; scene.environmentIntensity = 0.1; }
+if (!scene.environment) { const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; scene.environmentIntensity = 0.1; }   // окружение задаёт арена (arenas.js env)
 const fx = new FX(scene);
 const fill = new THREE.PointLight('#ffe6d2', 3, 14, 1.2); scene.add(fill);   // мягкий свет от камеры на лица
 
@@ -145,7 +165,8 @@ setTimeout(async () => {
   try {
     const g = new THREE.Group(); g.position.set(camLook.x, 1, 2); scene.add(g);
     const add = (o) => { g.add(o); return o; };
-    add(new THREE.Mesh(XR.cyl, XR.mat)); add(new THREE.Mesh(XR.box, XR.crack));
+    { const XA = xrayAssets(); add(new THREE.Mesh(XA.piece[0], XR.bone)); add(new THREE.Mesh(XA.piece[1], XR.crack)); add(new THREE.InstancedMesh(XA.shard, XR.bone, 2));
+      const bm = new THREE.Mesh(XA.shard, XR.body); add(bm); for (const v of F.values()) if (v.rig) { v.rig.model.traverse(o => { if (o.isSkinnedMesh) { const c = o.clone(); c.material = XR.body; add(c); } }); break; } }
     add(fx.boneGib('skull')); add(fx.boneGib('long')); add(fx.boneGib('rib'));
     const A = fx.gibAssets(); add(new THREE.Mesh(A.G.organ, A.M.red)); add(new THREE.Mesh(A.G.meat[0], A.M.dark));
     for (const c in LOOKS) if (LOOKS[c].body) add(new THREE.Mesh(A.G.meat[0], fx.meatMat(LOOKS[c].body)));
@@ -498,82 +519,42 @@ socket.on('announce', a => {
 });
 
 
-// ================= Рентген (X-ray): тело просвечивает, видно как ломаются кости =================
+// ================= Рентген (X-ray): тело просвечивает, виден анатомический скелет и как ломается кость (js/xray.js) =================
 let xray = null;
-const XR = { body: new THREE.MeshStandardMaterial({ color: '#2a4a80', emissive: '#10203a', transparent: true, opacity: 0.22, depthWrite: false, roughness: 0.4 }),
-  mat: new THREE.MeshBasicMaterial({ color: '#eaf4ff', transparent: true, opacity: 0.95, depthTest: false, depthWrite: false }),
-  crack: new THREE.MeshBasicMaterial({ color: '#ff2020', transparent: true, opacity: 0.9, depthTest: false, depthWrite: false }),
-  cyl: new THREE.CylinderGeometry(1, 1, 1, 8), sph: new THREE.SphereGeometry(1, 14, 10), rib: new THREE.TorusGeometry(1, 0.08, 5, 16, Math.PI * 1.25), box: new THREE.BoxGeometry(1, 1, 1) };
-const XR_LINKS = [['Hips', 'Spine'], ['Spine', 'Spine1'], ['Spine1', 'Spine2'], ['Spine2', 'Neck'], ['Neck', 'Head'],
-  ['LeftUpLeg', 'LeftLeg'], ['LeftLeg', 'LeftFoot'], ['RightUpLeg', 'RightLeg'], ['RightLeg', 'RightFoot'],
-  ['LeftArm', 'LeftForeArm'], ['LeftForeArm', 'LeftHand'], ['RightArm', 'RightForeArm'], ['RightForeArm', 'RightHand'], ['LeftShoulder', 'RightShoulder']];
-const _xa = new THREE.Vector3(), _xb = new THREE.Vector3(), _xu = new THREE.Vector3(0, 1, 0);
+const XR = xrayMats();   // bone/crack — рентгеновский шейдер костей, body — тёмно-синяя плёнка тела
 function startXray(v, part = 'Head', dur = 700, label = 'ХРУСТЬ!') {
   if (!v || !v.rig) return;
   endXray();
-  const g = new THREE.Group(); g.renderOrder = 999; scene.add(g);
-  const add = (geo, mat = XR.mat) => { const m = new THREE.Mesh(geo, mat); m.renderOrder = 999; m.frustumCulled = false; g.add(m); return m; };
-  const links = XR_LINKS.map(([a, b]) => ({ a, b, m: add(XR.cyl), off: new THREE.Vector3(), rot: 0 }));
-  const skull = add(XR.sph), jaw = add(XR.box), pelvis = add(XR.rib);
-  const ribs = [0, 1, 2, 3, 4].map(() => add(XR.rib));
+  const view = new XrayView(scene, v.rig, part);
   // тело — полупрозрачная синеватая «плёнка» рентгена: подменяем материалы только у жертвы
   const saved = [];
   const swap = (o) => { if (o.isMesh && o.material) { saved.push([o, o.material]); o.material = XR.body; } };
   v.rig.model.traverse(swap);
   for (const e of v.rig.extras || []) e.mesh.traverse(swap);
-  xray = { v, part, t0: now(), dur, g, links, skull, jaw, pelvis, ribs, saved, broke: false, label, cracks: [] };
-  PF.desatT = now() + dur; PF.zoom = Math.max(PF.zoom, 0.6); sfx('whooshBig');
+  const t = now();
+  xray = { v, part, t0: t, dur, g: view.g, view, saved, broke: false, creak: false, label, lastT: t };
+  PF.desatT = t + dur; PF.zoom = Math.max(PF.zoom, 0.6); sfx('whooshBig');
 }
 function endXray() {
   if (!xray) return;
-  scene.remove(xray.g);
+  xray.view.dispose();
   for (const [o, m] of xray.saved) o.material = m;
   xray = null;
 }
 function updateXray() {
   if (!xray) return;
-  const X = xray, el = now() - X.t0, rig = X.v.rig;
+  const X = xray, t = now(), el = t - X.t0, rig = X.v.rig;
   if (el > X.dur || !rig.root.visible) { endXray(); return; }
-  const k = el / X.dur, br = k > 0.42;
-  const bw = (n, out) => rig.boneWorld(n, out);
-  const sp = X.part === 'Head' ? ['Neck', 'Head'] : X.part === 'Neck' ? ['Spine2', 'Neck'] : ['Spine1', 'Spine2'];
-  if (br && !X.broke) {   // момент перелома
-    X.broke = true;
-    const p = bw(X.part === 'Spine1' ? 'Spine1' : X.part, new THREE.Vector3());
+  const k = el / X.dur;
+  if (k > 0.22 && !X.creak) { X.creak = true; sfx('crunch', 0.5); }   // кость начинает трещать
+  if (k > 0.42 && !X.broke) {   // момент перелома
+    X.broke = true; X.view.snap(t);
+    const p = X.view.breakPoint(new THREE.Vector3());
     fx.spark(p, '#ffffff', 40, 4, 0.5, 3); fx.streak(p, '#ffeeee', 20, 6, 0.3, 3, 0.05); fx.bleed(p, new THREE.Vector3(0, 1, 0), 60, 3.5, 1.4);
-    sfx('crack'); setTimeout(() => sfx('crack'), 90); play('hit', 0.6, 1);
+    sfx('crack'); sfx('crunch'); setTimeout(() => sfx('crack'), 90); setTimeout(() => sfx('crunch', 0.8), 170); play('hit', 0.6, 1);
     shake = Math.max(shake, 0.35); PF.chroma = 0.035; whiteFlash(0.25); smallText(X.label, '#ffffff', 900);
-    const leg = X.part.endsWith('Leg') || X.part.endsWith('Arm');
-    for (const L of X.links) if (leg ? (L.a === X.part || L.b === X.part) : (L.a === sp[0] || L.b === sp[1] || (X.part === 'Spine1' && L.a.startsWith('Spine')))) { L.off.set(rnd(-0.05, 0.05), rnd(-0.03, 0.03), rnd(-0.04, 0.04)); L.rot = rnd(-0.6, 0.6); }
-    for (let i = 0; i < 6; i++) { const c = new THREE.Mesh(XR.box, XR.crack); c.renderOrder = 1000; c.frustumCulled = false; X.g.add(c); X.cracks.push({ m: c, a: Math.random() * 6.28, l: rnd(0.04, 0.09) }); }
   }
-  const sepK = br ? Math.min(1, (k - 0.42) * 4) : 0;
-  for (const L of X.links) {
-    bw(L.a, _xa); bw(L.b, _xb);
-    const len = _xa.distanceTo(_xb); if (len < 0.01) { L.m.visible = false; continue; }
-    L.m.visible = true;
-    const thick = L.a.includes('Spine') || L.a === 'Hips' || L.a === 'Neck' ? 0.028 : L.a.includes('Shoulder') ? 0.014 : 0.02;
-    L.m.position.lerpVectors(_xa, _xb, 0.5).addScaledVector(L.off, sepK);
-    L.m.quaternion.setFromUnitVectors(_xu, _xb.sub(_xa).normalize());
-    if (L.rot) L.m.rotateZ(L.rot * sepK);
-    L.m.scale.set(thick, len * (L.rot ? 0.9 : 1), thick);
-  }
-  const hp = bw('Head', _xa);
-  X.skull.position.copy(hp).add(_xb.set(0, 0.08, 0)); X.skull.scale.set(0.09, 0.105, 0.1);
-  X.jaw.position.copy(hp).add(_xb.set(0, -0.02, 0.05)); X.jaw.scale.set(0.08, 0.03, 0.06);
-  if (X.part === 'Head' && br) { X.skull.position.x += rnd(-0.01, 0.01) * sepK; X.jaw.position.y -= 0.05 * sepK; X.jaw.rotation.z = 0.6 * sepK; }
-  const s1 = bw('Spine1', _xa), s2 = bw('Spine2', _xb);
-  X.ribs.forEach((r, i) => {
-    r.position.lerpVectors(s1, s2, i / 4).add(new THREE.Vector3(0, 0, 0.04)); r.scale.setScalar(0.11 - Math.abs(i - 2) * 0.008);
-    r.rotation.set(Math.PI / 2, 0, -Math.PI * 0.125 + Math.PI);
-    if (X.part === 'Spine1' && br && i % 2) { r.position.z += 0.06 * sepK; r.rotation.y = 0.7 * sepK * (i - 2); }
-  });
-  X.pelvis.position.copy(bw('Hips', _xa)); X.pelvis.scale.setScalar(0.12); X.pelvis.rotation.set(Math.PI / 2, 0, Math.PI * 0.62);
-  if (X.cracks.length) {   // красные трещины в месте перелома
-    const c0 = bw(X.part, _xa);
-    for (const c of X.cracks) { c.m.position.copy(c0).add(_xb.set(Math.cos(c.a) * 0.06, Math.sin(c.a) * 0.06 + (X.part === 'Head' ? 0.08 : 0), X.part.endsWith('Leg') ? 0.03 : 0.08)); c.m.rotation.z = c.a; c.m.scale.set(c.l * sepK, 0.006, 0.006); }
-  }
-  XR.mat.opacity = 0.95 * Math.min(1, el / 80) * Math.min(1, (X.dur - el) / 120);
+  X.view.update(el, X.dur, t, (t - X.lastT) / 1000); X.lastT = t;
 }
 // моменты рентгена в добиваниях: [время, кость, надпись]
 const XR_FIN = { bolt: [1000, 'Spine1', 'ПОДЖАРЕН!'], hose: [900, 'Spine1', 'ХРУСТЬ!'], cheese: [1300, 'Head', 'ХРУСТЬ!'], belly: [1500, 'Spine1', 'ПОЗВОНОЧНИК!'],
@@ -1415,13 +1396,14 @@ function frame() {
   whiteLevel = Math.max(0, whiteLevel - dt * 3);
   $('redflash').style.opacity = redFlashLevel;
   $('whiteflash').style.opacity = whiteLevel;
-  fill.position.copy(camera.position).add(new THREE.Vector3(0.3, 0.4, 0)); fill.intensity = $('lobby').style.display !== 'none' ? 7 : 3;
+  fill.position.copy(camera.position).add(new THREE.Vector3(0.3, 0.4, 0)); fill.intensity = $('lobby').style.display !== 'none' ? 6 : 1.8;   // слабее спереди — объём даёт ключевой и контровой свет
   arena.key.target.position.set(camLook.x, 0, 0); arena.key.position.set(camLook.x + 4, 9, 7);
   PF.chroma = Math.max(0.0015, PF.chroma - dt * 0.12); PF.zoom = Math.max(0, PF.zoom - dt * 5); PF.fov = Math.max(0, PF.fov - dt * 14);
   const dTarget = now() < PF.desatT ? 0.75 : (phase === 'fatality' ? 0.25 : 0);
   PF.desat += (dTarget - PF.desat) * Math.min(1, dt * 4);
   post.uniforms.chroma.value = PF.chroma; post.uniforms.zoom.value = PF.zoom; post.uniforms.desat.value = PF.desat;
   post.uniforms.tintK.value = cine ? 0.35 : 0; post.uniforms.time.value = t % 10;
+  post.uniforms.dof.value += ((cine && qLevel > 0 ? 1 : 0) - post.uniforms.dof.value) * Math.min(1, dt * 3);   // размытие краёв в постановках (на минимальном качестве нет)
   const fovT = 36 - PF.fov;
   if (Math.abs(camera.fov - fovT) > 0.01) { camera.fov = fovT; camera.updateProjectionMatrix(); }
   // частицы: невидимые (прозрачность 0) не рисуем вовсе, видимые не рисуем в отражении воды

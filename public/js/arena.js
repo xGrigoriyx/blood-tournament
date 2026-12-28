@@ -204,7 +204,7 @@ export function buildArena(scene) {
 
   // пол
   const floorTex = canvasTex(1024, 1024, stoneFloor, [6, 3]);
-  const floorMat = new THREE.MeshStandardMaterial({ map: floorTex, normalMap: normalFromTex(floorTex, 6, [6, 3]), normalScale: new THREE.Vector2(1.2, 1.2), roughness: 0.45, metalness: 0.15, color: '#bbaaa2' });
+  const floorMat = new THREE.MeshStandardMaterial({ map: floorTex, normalMap: normalFromTex(floorTex, 6, [6, 3]), normalScale: new THREE.Vector2(1.2, 1.2), roughness: 0.5, metalness: 0.15, color: '#bbaaa2' });
   // пол из двух частей: между ними ров с водой
   const floorZ1 = -3.67, floorZ2 = -6.03;
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(60, 9 - floorZ1), floorMat);
@@ -546,9 +546,9 @@ export function buildArena(scene) {
     if (S2.flash > 0) {
       S2.flash -= dt * 2.5;
       const f = Math.max(0, S2.flash) * (Math.random() < 0.7 ? 1 : 0.3);
-      if (hemi) hemi.intensity = 0.75 + f * 2.5;
+      if (hemi) hemi.intensity = (hemi.userData.base ?? 0.75) + f * 2.5;
       if (S2.line) S2.line.material.opacity = f;
-    } else if (hemi) hemi.intensity = 0.75;
+    } else if (hemi) hemi.intensity = hemi.userData.base ?? 0.75;
     for (const s of A.mist) { s.position.x += s.userData.v * dt; if (s.position.x > 13) s.position.x = -13; if (s.position.x < -13) s.position.x = 13; }
     for (const f of A.fires) {
       f.light.intensity = f.base * (0.8 + Math.sin(t * 13 + f.x) * 0.1 + Math.sin(t * 29 + f.z) * 0.1 + Math.random() * 0.1);

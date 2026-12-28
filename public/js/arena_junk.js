@@ -259,7 +259,7 @@ export function buildJunk(root) {
     // молния: вспышка над городом
     nextFlash -= dt;
     if (nextFlash <= 0) { nextFlash = rnd(9, 16); flash = 1; A.onThunder && A.onThunder(); }
-    if (flash > 0) { flash -= dt * 2.5; hemi.intensity = 0.95 + Math.max(0, flash) * (Math.random() < 0.7 ? 2.5 : 0.5); } else hemi.intensity = 0.95;
+    if (flash > 0) { flash -= dt * 2.5; hemi.intensity = (hemi.userData.base ?? 0.95) + Math.max(0, flash) * (Math.random() < 0.7 ? 2.5 : 0.5); } else hemi.intensity = (hemi.userData.base ?? 0.95);
   };
   return A;
 }

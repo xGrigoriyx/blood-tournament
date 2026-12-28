@@ -2,6 +2,8 @@
 import * as THREE from 'three';
 import { glowTexture } from './arena.js';
 import { ballTexture, faceTexture } from './rig.js';
+import { gibGeo } from './xray.js';
+import { Gore } from './gore.js';
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _p = new THREE.Vector3(), _e = new THREE.Euler();
@@ -19,15 +21,6 @@ const smokeTexture = () => canvasTex(128, (g, S) => {
     gr.addColorStop(0, 'rgba(255,255,255,0.22)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
     g.fillStyle = gr; g.fillRect(0, 0, S, S);
   }
-});
-// брызги крови для луж: неровное пятно с каплями
-const splatTexture = () => canvasTex(256, (g, S) => {
-  g.fillStyle = '#fff';
-  g.beginPath();
-  for (let i = 0; i <= 24; i++) { const a = i / 24 * Math.PI * 2, r = S * (0.22 + Math.random() * 0.12); g.lineTo(S / 2 + Math.cos(a) * r, S / 2 + Math.sin(a) * r); }
-  g.fill();
-  for (let i = 0; i < 26; i++) { const a = rnd(0, 6.28), d = S * rnd(0.25, 0.47), r = rnd(2, 10); g.beginPath(); g.arc(S / 2 + Math.cos(a) * d, S / 2 + Math.sin(a) * d, r, 0, 7); g.fill(); }
-  for (let i = 0; i < 8; i++) { const a = rnd(0, 6.28); g.lineWidth = rnd(3, 7); g.strokeStyle = '#fff'; g.beginPath(); g.moveTo(S / 2 + Math.cos(a) * S * 0.25, S / 2 + Math.sin(a) * S * 0.25); g.lineTo(S / 2 + Math.cos(a) * S * 0.45, S / 2 + Math.sin(a) * S * 0.45); g.stroke(); }
 });
 // ударная волна: тонкое светящееся кольцо
 const ringTexture = () => canvasTex(256, (g, S) => {
@@ -52,21 +45,8 @@ const _sc = new THREE.Vector3();
 export class FX {
   constructor(scene) {
     this.scene = scene;
-    // ---- капли крови ----
-    this.NB = 900;
-    this.blood = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.014, 1), new THREE.MeshStandardMaterial({ color: '#b00000', roughness: 0.2, metalness: 0.1, emissive: '#400000' }), this.NB);
-    this.blood.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.blood.frustumCulled = false;
-    scene.add(this.blood);
-    this.bp = []; for (let i = 0; i < this.NB; i++) this.bp.push({ life: 0, p: new THREE.Vector3(), v: new THREE.Vector3(), s: 1 });
-    this.bi = 0;
-    // ---- лужи ----
-    this.ND = 420;
-    const dg = new THREE.PlaneGeometry(2.2, 2.2); dg.rotateX(-Math.PI / 2);
-    this.decals = new THREE.InstancedMesh(dg, new THREE.MeshStandardMaterial({ color: '#5a0000', map: splatTexture(), roughness: 0.12, metalness: 0.25, transparent: true, alphaTest: 0.25, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }), this.ND);
-    this.decals.frustumCulled = false; this.decals.receiveShadow = true;
-    this.decals.count = 0; this.di = 0; this.dsz = [];
-    scene.add(this.decals);
+    // ---- кровь, пятна, мясо и органы (gore.js) ----
+    this.gore = new Gore(scene, this);
     // ---- светящиеся частицы (искры, молнии, огонь) ----
     this.NG = 700;
     this.glowGeo = new THREE.BufferGeometry();
@@ -139,32 +119,18 @@ export class FX {
     const t = new THREE.CanvasTexture(c); return t;
   }
 
-  clearDecals() { this.decals.count = 0; this.di = 0; this.decals.instanceMatrix.needsUpdate = true; }
+  clearDecals() { this.gore.clearDecals(); }
 
   // кровь: точка, направление, количество, сила
   bleed(pos, dir, n = 20, speed = 3, spread = 0.7) {
-    this.mist(pos, Math.min(5, 1 + Math.floor(n / 25)), '#5a0000', Math.min(0.55, 0.3 + n * 0.003));
-    for (let i = 0; i < n; i++) {
-      const b = this.bp[this.bi]; this.bi = (this.bi + 1) % this.NB;
-      b.life = 3; b.p.copy(pos).add(_p.set(rnd(-0.05, 0.05), rnd(-0.05, 0.05), rnd(-0.05, 0.05)));
-      b.v.set(dir.x * speed + rnd(-spread, spread) * speed * 0.6, rnd(0.2, 1.3) * speed * 0.7 + dir.y * speed, rnd(-spread, spread) * speed * 0.5);
-      b.s = rnd(0.5, 1.5);
-    }
+    // облачко тумана только у сильных выбросов (капли с раны не дымят)
+    if (speed > 1.5 && n >= 6) this.mist(pos, Math.min(4, 1 + Math.floor(n / 30)), '#4a0004', Math.min(0.5, 0.25 + n * 0.0025));
+    this.gore.bleed(pos, dir, n, speed, spread);
   }
-  fountain(pos, n = 6) {   // фонтан из шеи
-    for (let i = 0; i < n; i++) {
-      const b = this.bp[this.bi]; this.bi = (this.bi + 1) % this.NB;
-      b.life = 3; b.p.copy(pos); b.v.set(rnd(-0.6, 0.6), rnd(3, 5.5), rnd(-0.5, 0.5)); b.s = rnd(0.7, 1.6);
-    }
-  }
-  decal(x, z, size) {
-    const i = this.di; this.di = (this.di + 1) % this.ND;
-    this.decals.count = Math.max(this.decals.count, i + 1);
-    _q.setFromAxisAngle(_p.set(0, 1, 0), rnd(0, 6));
-    _m.compose(_s.set(x, 0.006 + i * 0.00001, z), _q, new THREE.Vector3(size * rnd(0.8, 1.2), 1, size));
-    this.decals.setMatrixAt(i, _m);
-    this.decals.instanceMatrix.needsUpdate = true;
-  }
+  // фонтан: пульсирующая сплошная струя (повторные вызовы рядом её продлевают); dir — необязательное направление
+  fountain(pos, n = 6, dir = null) { this.gore.fountain(pos, n, dir); }
+  // пятно крови на полу; kind: 0 клякса, 1 направленная, 2 лужа, 3 мазок (по умолчанию — по размеру)
+  decal(x, z, size, kind = -1, ang = null) { this.gore.decal(x, z, size, kind, ang); }
   streak(pos, color, n = 12, speed = 6, life = 0.35, grav = 6, len = 0.05) {
     const c = new THREE.Color(color);
     for (let i = 0; i < n; i++) {
@@ -289,52 +255,38 @@ export class FX {
   // общие геометрии/материалы ошмётков (без утечек памяти)
   gibAssets() {
     if (this._ga) return this._ga;
-    const bone = new THREE.MeshStandardMaterial({ color: '#efe6d0', roughness: 0.55 });
-    const boneG = new THREE.Group();
+    // кость ошмётков: слегка жёлтая, кровь на изломах — из цвета вершин (общие геометрии с рентгеном, js/xray.js)
+    const bone = new THREE.MeshStandardMaterial({ color: '#efe4c8', roughness: 0.5, vertexColors: true, side: THREE.DoubleSide });
     const G = {
       meat: [new THREE.BoxGeometry(0.12, 0.16, 0.1), new THREE.BoxGeometry(0.2, 0.1, 0.12), new THREE.DodecahedronGeometry(0.08, 0), new THREE.BoxGeometry(0.07, 0.22, 0.08)],
-      shaft: new THREE.CylinderGeometry(0.022, 0.022, 0.32, 6), knob: new THREE.SphereGeometry(0.035, 8, 6),
-      rib: new THREE.TorusGeometry(0.12, 0.012, 5, 12, Math.PI * 0.9), vert: new THREE.CylinderGeometry(0.035, 0.035, 0.04, 8),
-      organ: new THREE.IcosahedronGeometry(0.07, 1), skull: new THREE.SphereGeometry(0.1, 14, 10), jaw: new THREE.BoxGeometry(0.11, 0.04, 0.08),
+      organ: new THREE.IcosahedronGeometry(0.07, 1),
     };
-    const M = { bone, red: new THREE.MeshStandardMaterial({ color: '#7a0000', roughness: 0.25 }), dark: new THREE.MeshStandardMaterial({ color: '#4a0008', roughness: 0.35 }),
-      sock: new THREE.MeshStandardMaterial({ color: '#101010', roughness: 1 }), meat: {} };
-    void boneG;
+    const M = { bone, red: new THREE.MeshStandardMaterial({ color: '#7a0000', roughness: 0.25 }), dark: new THREE.MeshStandardMaterial({ color: '#4a0008', roughness: 0.35 }), meat: {} };
     return (this._ga = { G, M });
   }
   meatMat(color) { const A = this.gibAssets(); return A.M.meat[color] || (A.M.meat[color] = new THREE.MeshStandardMaterial({ color, roughness: 0.5 })); }
-  boneGib(kind) {   // кость: бедро с мыщелками, ребро, позвонок, череп
-    const { G, M } = this.gibAssets();
-    if (kind === 'rib') return new THREE.Mesh(G.rib, M.bone);
-    if (kind === 'vert') return new THREE.Mesh(G.vert, M.bone);
-    if (kind === 'skull') {
-      const g = new THREE.Group(); const sk = new THREE.Mesh(G.skull, M.bone); sk.scale.set(1, 1.1, 1.15); g.add(sk);
-      for (const sx of [-1, 1]) { const e = new THREE.Mesh(G.knob, M.sock); e.scale.setScalar(0.9); e.position.set(sx * 0.04, 0.01, 0.09); g.add(e); }
-      const j = new THREE.Mesh(G.jaw, M.bone); j.position.set(0, -0.09, 0.04); g.add(j); return g;
-    }
-    const g = new THREE.Group(); g.add(new THREE.Mesh(G.shaft, M.bone));
-    for (const sy of [-1, 1]) for (const sx of [-1, 1]) { const k = new THREE.Mesh(G.knob, M.bone); k.position.set(sx * 0.02, sy * 0.16, 0); g.add(k); }
-    return g;
+  boneGib(kind) {   // кость: череп с челюстью, обломок бедра/голени с кровью на изломе, ребро, позвонок
+    const { M } = this.gibAssets();
+    if (kind === 'long') kind = Math.random() < 0.5 ? 'long' : 'shin';
+    return new THREE.Mesh(gibGeo(kind), M.bone);
   }
   gib(pos, color, n = 10, faceChar = null) {
-    const { G, M } = this.gibAssets(), mm = this.meatMat(color);
-    const N = Math.round(n * 1.8);
-    for (let i = 0; i < N; i++) {   // мясо и одежда
-      const m = new THREE.Mesh(G.meat[i % 4], Math.random() < 0.55 ? mm : (Math.random() < 0.5 ? M.red : M.dark));
-      m.scale.setScalar(rnd(0.6, 1.4)); this.addGib(m, pos, rnd(0.9, 1.5));
-    }
+    // мясо, лоскуты одежды и органы — инстансы gore.js (несколько draw calls на все куски)
+    this.gore.gibs(pos, color && color !== '#7a0000' ? color : null, n);
     for (let i = 0; i < Math.round(n * 1.1); i++) { const m = this.boneGib(['long', 'rib', 'vert', 'rib'][i % 4]); m.scale.setScalar(rnd(0.7, 1.2)); this.addGib(m, pos, rnd(1, 1.7)); }
-    for (let i = 0; i < Math.round(n * 0.5); i++) this.addGib(new THREE.Mesh(G.organ, M.red), pos, rnd(0.8, 1.3));
-    // фонтан крови во все стороны
-    this.bleed(pos, _p.set(0, 1, 0), n * 14, 5.5, 1.8);
-    this.bleed(pos, _p.set(1, 0.4, 0), n * 5, 4, 1.2); this.bleed(pos, _p.set(-1, 0.4, 0), n * 5, 4, 1.2);
-    this.mist(pos, 10, '#7a0000', 1.1); this.streak(pos, '#ff3030', n * 3, 8, 0.4, 6, 0.06);
-    for (let i = 0; i < Math.round(n * 0.8); i++) this.decal(pos.x + rnd(-1.6, 1.6), rnd(-0.8, 0.8), rnd(0.15, 0.55));
-    if (faceChar) {   // голова с наклейкой
+    // взрыв крови во все стороны + короткие струи из разорванных сосудов
+    this.bleed(pos, _p.set(0, 1, 0), n * 12, 5.5, 1.8);
+    this.bleed(pos, _p.set(1, 0.4, 0), n * 4, 4, 1.2); this.bleed(pos, _p.set(-1, 0.4, 0), n * 4, 4, 1.2);
+    for (let i = 0; i < Math.min(3, Math.ceil(n / 5)); i++) this.gore.fountain(_s.copy(pos).add(_p.set(rnd(-0.15, 0.15), rnd(-0.1, 0.15), rnd(-0.1, 0.1))), 6, _p.set(rnd(-1, 1), rnd(0.6, 1.3), rnd(-0.3, 0.6)));
+    this.mist(pos, 8, '#5a0006', 1.1); this.streak(pos, '#c01010', n * 2, 8, 0.35, 6, 0.06);
+    for (let i = 0; i < Math.round(n * 0.6); i++) this.decal(pos.x + rnd(-1.4, 1.4), pos.z + rnd(-0.7, 0.7), rnd(0.15, 0.5));
+    this.decal(pos.x, pos.z, Math.min(0.7, 0.25 + n * 0.03), 2);
+    if (faceChar) {   // голова с наклейкой (геометрия и материалы общие на бойца)
+      const H = this._heads || (this._heads = { sph: new THREE.SphereGeometry(0.12, 16, 12), circ: new THREE.CircleGeometry(0.13, 24), skin: new THREE.MeshStandardMaterial({ color: '#e8c0a0', roughness: 0.6 }), face: {} });
+      if (!H.face[faceChar]) { const ft = faceTexture(faceChar); H.face[faceChar] = new THREE.MeshStandardMaterial({ map: ft, emissive: '#fff', emissiveMap: ft, emissiveIntensity: 0.2 }); }
       const head = new THREE.Group();
-      const sph = new THREE.Mesh(new THREE.SphereGeometry(0.12, 16, 12), new THREE.MeshStandardMaterial({ color: '#e8c0a0', roughness: 0.6 })); head.add(sph);
-      const face = new THREE.Mesh(new THREE.CircleGeometry(0.13, 24), new THREE.MeshStandardMaterial({ map: faceTexture(faceChar), emissive: '#fff', emissiveMap: faceTexture(faceChar), emissiveIntensity: 0.2 }));
-      face.position.z = 0.135; head.add(face);
+      head.add(new THREE.Mesh(H.sph, H.skin));
+      const face = new THREE.Mesh(H.circ, H.face[faceChar]); face.position.z = 0.135; head.add(face);
       this.addGib(head, pos, 1.3);
     } else if (n >= 4) this.addGib(this.boneGib('skull'), pos, 1.4);
   }
@@ -342,12 +294,20 @@ export class FX {
     m.castShadow = true;
     m.position.copy(pos).add(_p.set(rnd(-0.2, 0.2), rnd(-0.2, 0.3), rnd(-0.15, 0.15)));
     this.scene.add(m);
-    const g = { m, v: vel ? vel.clone() : new THREE.Vector3(rnd(-3, 3) * k, rnd(2, 6) * k, rnd(-2, 2) * k), w: new THREE.Vector3(rnd(-9, 9), rnd(-9, 9), rnd(-9, 9)), life: 9, trail: true };
+    const g = { m, v: vel ? vel.clone() : new THREE.Vector3(rnd(-3, 3) * k, rnd(2, 6) * k, rnd(-2, 2) * k), w: new THREE.Vector3(rnd(-9, 9), rnd(-9, 9), rnd(-9, 9)), life: 9, trail: true, s0: m.scale.clone(), lx: m.position.x, lz: m.position.z };
     this.gibs.push(g);
-    if (this.gibs.length > 160) { const old = this.gibs.shift(); this.scene.remove(old.m); }
+    if (this.gibs.length > 120) this.dropGib(this.gibs.shift());
     return g;
   }
-  clearGibs() { for (const g of this.gibs) this.scene.remove(g.m); this.gibs = []; }
+  // убрать ошмёток: геометрии, созданные под него (не общие), освобождаем
+  dropGib(g) {
+    this.scene.remove(g.m);
+    const shared = this._sharedGeo || (this._sharedGeo = new Set());
+    if (this._ga) for (const v of Object.values(this._ga.G)) for (const x of [].concat(v)) if (x && x.isBufferGeometry) shared.add(x);
+    if (this._heads) { shared.add(this._heads.sph); shared.add(this._heads.circ); }
+    g.m.traverse(o => { if (o.geometry && !shared.has(o.geometry) && !o.geometry.userData.keep) o.geometry.dispose(); });
+  }
+  clearGibs() { for (const g of this.gibs) this.dropGib(g); this.gibs = []; this.gore.clearChunks(); }
 
   // ---------- снаряды из состояния ----------
   syncProjectiles(list, toWorld, t) {
@@ -454,7 +414,7 @@ export class FX {
       o.rings.forEach((r, i) => { const s = 1 + ((t * 3 + i * 0.33) % 1) * 0.6; r.scale.set(s, s, s); });
     } else if (o.k === 'spit') {
       o.m.rotation.z += 0.3;
-      if (Math.random() < 0.5) { const b = this.bp[this.bi]; this.bi = (this.bi + 1) % this.NB; b.life = 1.2; b.p.copy(o.g.position); b.v.set(0, -0.5, 0); b.s = 0.8; b.acid = true; }
+      if (Math.random() < 0.5) this.gore.acid(o.g.position, _p.set(0, -0.5, 0));
     } else if (o.k === 'ball') {
       o.m.rotation.z -= 0.35 * o.f;
     } else if (o.k === 'poo') {
@@ -480,25 +440,7 @@ export class FX {
   }
 
   update(dt, camera) {
-    // кровь: живые капли пишем подряд и рисуем только их (count), а не все 900
-    const g = 9.8; let live = 0;
-    for (let i = 0; i < this.NB; i++) {
-      const b = this.bp[i];
-      if (b.life <= 0) continue;
-      b.life -= dt;
-      b.v.y -= g * dt;
-      b.p.addScaledVector(b.v, dt);
-      if (b.p.y <= 0.01) {
-        b.life = 0;
-        if (Math.random() < 0.6) this.decal(b.p.x, b.p.z, rnd(0.05, 0.2) * b.s);
-        continue;
-      }
-      const sc = b.s, stretch = Math.min(2.0, 1 + b.v.length() * 0.18);
-      _m.compose(b.p, _q.setFromUnitVectors(_s.set(0, 1, 0), _p.copy(b.v).normalize()), _sc.set(sc, sc * stretch, sc));
-      this.blood.setMatrixAt(live++, _m);
-    }
-    this.blood.count = live; this.blood.visible = live > 0;
-    if (live) this.blood.instanceMatrix.needsUpdate = true;
+    this.gore.update(dt, camera, this);
     // искры
     for (let i = 0; i < this.NG; i++) {
       const q = this.gp[i];
@@ -575,19 +517,25 @@ export class FX {
       if (k >= 1) { this.scene.remove(tg.g); this.tongues.splice(this.tongues.indexOf(tg), 1); }
     }
     // ошмётки
-    for (const gb of [...this.gibs]) {
+    for (let i = this.gibs.length - 1; i >= 0; i--) {
+      const gb = this.gibs[i];
       gb.life -= dt;
+      if (gb.life <= 0) { this.dropGib(gb); this.gibs.splice(i, 1); continue; }
+      if (gb.life < 0.7 && gb.s0) gb.m.scale.copy(gb.s0).multiplyScalar(gb.life / 0.7);   // плавно исчезает
       if (gb.held) continue;
       gb.v.y -= 9.8 * dt;
       gb.m.position.addScaledVector(gb.v, dt);
       gb.m.rotation.x += gb.w.x * dt; gb.m.rotation.y += gb.w.y * dt; gb.m.rotation.z += gb.w.z * dt;
-      if (gb.trail && gb.v.lengthSq() > 2 && Math.random() < 0.5) { const b = this.bp[this.bi]; this.bi = (this.bi + 1) % this.NB; b.life = 2; b.p.copy(gb.m.position); b.v.set(0, 0, 0); b.s = 0.9; }
-      if (gb.m.position.y < 0.06) {
-        gb.m.position.y = 0.06;
-        if (Math.abs(gb.v.y) > 1.5) this.decal(gb.m.position.x, gb.m.position.z, rnd(0.1, 0.25));
+      const P = gb.m.position;
+      if (gb.trail && P.y > 0.08 && gb.v.lengthSq() > 2 && Math.random() < dt * 12) this.gore.drip(P, gb.v);
+      if (P.y < 0.06) {
+        P.y = 0.06;
+        if (gb.v.y < -1.5 && gb.trail) this.decal(P.x, P.z, rnd(0.08, 0.16), 0);
         gb.v.y *= -0.3; gb.v.x *= 0.6; gb.v.z *= 0.6; gb.w.multiplyScalar(0.6);
-      }
-      if (gb.life <= 0) { this.scene.remove(gb.m); this.gibs.splice(this.gibs.indexOf(gb), 1); }
+        if (Math.abs(gb.v.y) < 0.3) { gb.v.y = 0; gb.v.x *= Math.max(0, 1 - 5 * dt); gb.v.z *= Math.max(0, 1 - 5 * dt); gb.w.multiplyScalar(Math.max(0, 1 - 5 * dt)); }
+        const dx = P.x - gb.lx, dz = P.z - gb.lz;   // скользит — оставляет мазок
+        if (gb.trail && dx * dx + dz * dz > 0.012) { this.decal(P.x - dx * 0.5, P.z - dz * 0.5, 0.075, 3, Math.atan2(-dz, dx)); gb.lx = P.x; gb.lz = P.z; }
+      } else if (P.y > 0.2) { gb.lx = P.x; gb.lz = P.z; }
     }
   }
 }
