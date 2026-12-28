@@ -62,6 +62,7 @@ const LOOKS = {
   tongue: { eyes: 1.35, jaw: 0.93, chin: 1.04, open: 0.6, skinK: [0.688, 0.726, 0.74], body: '#e8b400', pants: '#262018', shoes: '#3a1a10', hairC: '#3a2410', skin: '#e8c0a0', scale: 1.0, belt: '#c0392b' },
   poo:    { jaw: 1.08, chin: 1.0, body: '#e0731e', pants: '#3a4636', shoes: '#141414', hairC: '#4a3020', skin: '#d8a088', scale: 1.02, belt: '#e0731e' },
   rat:    { body: '#2e5cc8', pants: '#2a52b0', shoes: '#1a1a1a', hairC: '#d8d4cc', skin: '#d8b0b0', scale: 0.98, belt: '#2e5cc8', animal: 'rat' },
+  fat:    { jaw: 1.34, chin: 1.14, skin: '#e8b098', body: '#efebe0', pants: '#2b3c66', shoes: '#e8e8e8', hairC: '#2a1e16', scale: 1.06, fat: 1.75, belt: '#1a1a1a' },
   babka:  { jaw: 1.12, chin: 0.98, glasses: '#7a4a2a', body: '#6a3550', pants: '#2e2a30', shoes: '#2a1c14', hairC: '#bdb6ae', skin: '#ecc2b0', scale: 0.94, belt: '#6a3550' },
   ball:   { jaw: 1.24, chin: 0.98, glasses: true, skinK: [0.736, 0.765, 0.679], body: '#f08cb8', pants: '#24263a', shoes: '#f4f4f4', hairC: '#c89858', skin: '#f0c8b0', scale: 1.0, fat: true, belt: '#222' },
 };
@@ -252,11 +253,14 @@ export class Rig {
     // полный боец: шире туловище
     if (look.fat && !this.custom) {
       const sp = this.bones.Spine, s1 = this.bones.Spine1;
-      sp.scale.set(1.38, 1.0, 1.5);
-      for (const n of ['Neck', 'LeftShoulder', 'RightShoulder']) { const b = this.bones[n]; b.scale.set(1 / 1.38, 1, 1 / 1.5); }
+      const fx = look.fat === true ? 1.38 : look.fat, fz = fx * 1.09;
+      sp.scale.set(fx, 1.0, fz);
+      for (const n of ['Neck', 'LeftShoulder', 'RightShoulder']) { const b = this.bones[n]; b.scale.set(1 / fx, 1, 1 / fz); }
       const ul = this.bones.LeftUpLeg, ur = this.bones.RightUpLeg;
-      ul.scale.set(1.15, 1, 1.15); ur.scale.set(1.15, 1, 1.15);
-      this.bones.LeftLeg.scale.set(1 / 1.15, 1, 1 / 1.15); this.bones.RightLeg.scale.set(1 / 1.15, 1, 1 / 1.15);
+      const lk = look.fat === true ? 1.15 : 1.3;
+      ul.scale.set(lk, 1, lk); ur.scale.set(lk, 1, lk);
+      this.bones.LeftLeg.scale.set(1 / lk, 1, 1 / lk); this.bones.RightLeg.scale.set(1 / lk, 1, 1 / lk);
+      if (look.fat !== true) for (const n of ['LeftArm', 'RightArm']) this.bones[n].scale.set(1.25, 1, 1.25);
     }
 
     // кулаки: сгибаем пальцы в позе покоя
@@ -476,6 +480,19 @@ export class Rig {
       const tie = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.3, 0.01), stdMat('#1e6aff', { roughness: 0.5 }));
       tie.geometry.translate(0, -0.15, 0);
       this.attach('Spine2', tie, [0, 0.16, 0.115]);
+    }
+    if (char === 'fat') {
+      // большой живот под рубашкой, торчит из расстёгнутого пиджака
+      const sp0 = this.rw.Spine.p;
+      const belly = new THREE.Mesh(new THREE.SphereGeometry(0.2, 28, 20), new THREE.MeshStandardMaterial({ color: '#ece6da', roughness: 0.85 }));
+      belly.scale.set(1.15, 1.05, 0.95);
+      this.attach('Spine', belly, [0, 0.03, 0.11]);
+      const navel = new THREE.Mesh(new THREE.SphereGeometry(0.012, 8, 6), stdMat('#b8ab98')); 
+      this.attach('Spine', navel, [0, 0.0, 0.3]);
+      const chain = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.008, 6, 28), stdMat('#e8b830', { metalness: 1, roughness: 0.25 }));
+      chain.rotation.x = Math.PI / 2 - 0.5; chain.scale.set(1.15, 1, 1);
+      this.attach('Neck', chain, rel(0, 1.5, 0.03));
+      void sp0;
     }
     if (char === 'babka') {
       // седые волосы, выглядывающие из-под платка

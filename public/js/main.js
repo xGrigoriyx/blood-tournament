@@ -199,6 +199,7 @@ function targetPose(v, f, at, t) {
     if (v.rig.hairG) v.rig.hairG.rotation.y = 0;
     return [p, 30];
   }
+  if (f.act === 'buttslam') return f.leap ? [POSE.bomb, 16] : [P({ hip: [0, -0.4, 0], fL: [0.3, 0.084, 0.15], fR: [-0.3, 0.084, -0.15], sp: 0.3, hy: 0, sy: 0 }, POSE.crouch), 14];
   if (f.act === 'leap') {
     if (f.leap) return [P({ fL: [0.28, 0.45, 0.25], fR: [-0.28, 0.45, -0.1], hL: [0.32, 1.72, 0.3], hR: [-0.32, 1.72, 0.3], peL: [1, 0, 0], peR: [-1, 0, 0], sp: 0.1, hy: 0, sy: 0 }, POSE.air), 14];
     return [P({ hip: [0, -0.42, 0], fL: [0.28, 0.084, 0.15], fR: [-0.28, 0.084, -0.15], sp: 0.35, hy: 0, sy: 0 }, POSE.crouch), 14];
@@ -345,7 +346,7 @@ socket.on('hit', h => {
   if (plain) {
     fx.flash(pos, h.heavy ? 0.45 : 0.3, '#ffe8d0');
   } else {
-    const col = { bolt: '#9ad0ff', scream: '#7dff9a', spit: '#9aff4a', ball: '#ffffff', laser: '#ff3030', hat: '#ff6060', cane: '#e0b070', knees: '#ffd080', receipt: '#ffffff', cheese: '#ffd050', rats: '#c0a080', tongue: '#ff6a9a', whip: '#ff6a9a', bite: '#ff3030', claw: '#ff4020', whirl: '#7a5030', leap: '#9be04a', slide: '#ffffff', throw: '#ffb060', fb: '#ff2010', poo: '#8a5a2a', stink: '#9aba3a' }[h.kind] || '#ffc080';
+    const col = { bolt: '#9ad0ff', scream: '#7dff9a', spit: '#9aff4a', ball: '#ffffff', laser: '#ff3030', hat: '#ff6060', cane: '#e0b070', knees: '#ffd080', belly: '#ffc060', buttslam: '#e0b080', receipt: '#ffffff', cheese: '#ffd050', rats: '#c0a080', tongue: '#ff6a9a', whip: '#ff6a9a', bite: '#ff3030', claw: '#ff4020', whirl: '#7a5030', leap: '#9be04a', slide: '#ffffff', throw: '#ffb060', fb: '#ff2010', poo: '#8a5a2a', stink: '#9aba3a' }[h.kind] || '#ffc080';
     fx.flash(pos, 1.0, col);
     fx.shock(pos, 1.4, col, 0.35); fx.shock(pos, 0.7, '#ffffff', 0.2);
     fx.pulse(pos, col, 45);
@@ -391,7 +392,7 @@ socket.on('special', d => {
     fx.pulse(c, col, 30);
     for (let i = 0; i < 14; i++) fx.glowAt(new THREE.Vector3(v.x + rnd(-0.35, 0.35), rnd(0, 1.8), rnd(-0.2, 0.2)), col, 0.6, new THREE.Vector3(0, rnd(1, 2.5), 0));
   }
-  const map = { bolt: 'bolt', scream: 'scream', spit: 'spit', ball: 'ball', bite: 'bite', teleport: 'teleport', claw: 'whooshBig', whirl: 'whooshBig', leap: 'whooshBig', whip: 'tongue', slide: 'dash', tongue: 'tongue', laser: 'laser', hat: 'whooshBig', cane: 'whooshBig', knees: 'whooshBig', cheese: 'whoosh', rats: 'squeak', receipts: 'print', hose: 'fart', stink: 'fart' };
+  const map = { bolt: 'bolt', scream: 'scream', spit: 'spit', ball: 'ball', bite: 'bite', teleport: 'teleport', claw: 'whooshBig', whirl: 'whooshBig', leap: 'whooshBig', whip: 'tongue', slide: 'dash', tongue: 'tongue', laser: 'laser', hat: 'whooshBig', cane: 'whooshBig', knees: 'whooshBig', belly: 'whooshBig', buttslam: 'whooshBig', cheese: 'whoosh', rats: 'squeak', receipts: 'print', hose: 'fart', stink: 'fart' };
   setTimeout(() => sfx(map[d.kind] || 'whoosh'), ['bolt', 'ball', 'laser', 'hat', 'cane', 'cheese', 'rats', 'receipts'].includes(d.kind) ? 200 : 30);
   if (d.kind === 'bolt') {
     const t0 = now();
@@ -421,8 +422,9 @@ socket.on('teleport', d => {
 });
 socket.on('slam', d => {
   const p = new THREE.Vector3(WX(d.x), 0.05, 0);
-  fx.ring(p, '#c8a080', 'y', 2.2, 0.5, 0.06); fx.dust(p, 14, '#8a7a70', 1, 2.2);
-  sfx('slam'); shake = Math.max(shake, 0.2);
+  fx.ring(p, '#c8a080', 'y', d.big ? 3.6 : 2.2, 0.5, 0.06); fx.dust(p, d.big ? 30 : 14, '#8a7a70', 1, d.big ? 3.2 : 2.2);
+  if (d.big) { fx.ring(p, '#ffe0a0', 'y', 2.4, 0.35, 0.04); PF.chroma = 0.012; }
+  sfx('slam'); shake = Math.max(shake, d.big ? 0.4 : 0.2);
 });
 socket.on('land', d => {
   const p = new THREE.Vector3(WX(d.x), 0.05, 0);
@@ -513,7 +515,7 @@ function fatalityFrame(t, dt) {
   let ap = null, vp = dizzy(), vk = 6, vdx = 0, vdy = 0, sq = null, hide = false;
   const vpos = () => bodyPoint(V);
   const K = fin.kind;
-  const bannerAt = { hose: 2700, cheese: 2700, laser: 2500, cane: 3000, bolt: 2400, bite: 900, scream: 1900, tongue: 1700, spit: 2500, ball: 1400, sky: 3100 }[K] || 2000;
+  const bannerAt = { hose: 2700, cheese: 2700, laser: 2500, cane: 3000, belly: 3300, bolt: 2400, bite: 900, scream: 1900, tongue: 1700, spit: 2500, ball: 1400, sky: 3100 }[K] || 2000;
   if (el > bannerAt) once('banner', () => { showBanner('ДОБИВАНИЕ', '', true); say('Добивание!'); });
   if (el > bannerAt + 2000) once('winner', () => showBanner(`${fin.name} ПОБЕДИЛ`, 'ДОБИВАНИЕ', false));
 
@@ -603,6 +605,35 @@ function fatalityFrame(t, dt) {
         fx.bleed(p, new THREE.Vector3(0, 1, 0), 50, 3, 1.4); sfx('splat'); sfx('crack'); shake = 0.25;
       });
       hide = true;
+    }
+  } else if (K === 'belly') {
+    // толстяк сбивает пузом и садится сверху — жертва расплющена
+    const D = dirx * 0.75;
+    let adx = 0, ady = 0, apose = POSE.stance;
+    if (el < 350) { adx = dirx * 0.3 * el / 350; apose = seqPose('walk', el, {}) || POSE.stance; }
+    else if (el < 800) { adx = dirx * (0.3 + 0.15 * clamp((el - 350) / 200, 0, 1)); apose = seqPose('belly', (el - 350) * 1.1, {}); }
+    else if (el < 1000) { adx = dirx * 0.45; apose = P({ hip: [0, -0.4, 0], sp: 0.3, hy: 0, sy: 0 }, POSE.crouch); }
+    else if (el < 1600) { const k = (el - 1000) / 600; adx = dirx * 0.45 + (D - dirx * 0.45) * k; ady = 2.4 * 4 * k * (1 - k); apose = POSE.bomb; }
+    else if (el < 2900) { adx = D; ady = 0.12; apose = POSE.sitdown; }
+    else { adx = D; apose = POSE.victory2; }
+    A.ov = { pose: apose, k: 22, dx: adx, dy: ady };
+    if (el > 520) once('bump', () => {
+      const hp = V.rig.headWorld(); fx.bleed(hp, new THREE.Vector3(-dirx, 0.6, 0), 30, 3, 1); fx.shock(hp, 1.4, '#ffc060', 0.4);
+      play('hit', 0.7, 1); sfx('hurt' + (1 + Math.floor(Math.random() * 6))); shake = 0.25; smallText('ПУЗОМ!', '#ffc060', 800);
+    });
+    if (el > 520) { vp = POSE.down; vk = 12; }
+    if (el > 1600) {
+      once('squash', () => {
+        const c = new THREE.Vector3(V.x, 0.25, 0);
+        fx.gib(c, LOOKS[V.char].body, 6); fx.bleed(c, new THREE.Vector3(0, 1, 0), 160, 5, 2.2); fx.bleed(c, new THREE.Vector3(1, 0.3, 0), 60, 4, 1.2); fx.bleed(c, new THREE.Vector3(-1, 0.3, 0), 60, 4, 1.2);
+        for (let i = 0; i < 6; i++) fx.decal(V.x + rnd(-1, 1), rnd(-0.4, 0.4), rnd(0.25, 0.6));
+        fx.ring(new THREE.Vector3(V.x, 0.05, 0), '#c8a080', 'y', 3.5, 0.5, 0.06); fx.dust(new THREE.Vector3(V.x, 0.1, 0), 30, '#8a7a70', 1, 3);
+        sfx('splat'); sfx('crack'); sfx('slam'); shake = 0.5; whiteFlash(0.3); PF.chroma = 0.03; PF.zoom = 1;
+        smallText('РАЗДАВЛЕН!', '#ff4030', 1400);
+      });
+      const k = clamp((el - 1600) / 120, 0, 1);
+      sq = [1 + k * 0.5, Math.max(0.12, 1 - k * 0.88), 1 + k * 0.5]; vp = POSE.down; vk = 30;
+      if (el > 2300) once('fart', () => { sfx('fart'); fx.dust(new THREE.Vector3(V.x - dirx * 0.3, 0.3, 0), 16, '#9a8a40', 0.8, 1.5); smallText('пук', '#c8c060', 900); });
     }
   } else if (K === 'cane') {
     // бабка ставит жертву на колени и лупит тростью по голове
