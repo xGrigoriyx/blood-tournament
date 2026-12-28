@@ -11,6 +11,7 @@ import { loadBase, Rig, LOOKS, ballTexture } from './rig.js';
 import { POSE, P, seqPose, mirror, approach, clonePose, walkPose, KEYS, idlePose, walkRate, jumpPose, hitPose, airHitPose, downPose, dizzyPose, victoryPose, styleAttack, springPose, zeroPose } from './poses.js';
 import { ArenaHost } from './arenas.js';
 import { FX, makeRat } from './fx.js';
+import { FB_MODS } from './fb/index.js';
 import { initAudio, play, sfx, say, toggleMusic, Snd } from './audio.js';
 
 const $ = id => document.getElementById(id);
@@ -125,7 +126,7 @@ let CHARS = {}, myId = null, joined = false, modelsReady = false;
 let S = null, recvAt = 0, phase = 'waiting', phaseAt = 0, lastRound = 0;
 const F = new Map();               // id -> вид бойца
 let fin = null, cine = null, koCam = null, introCam = 0;
-let shake = 0;
+let shake = 0, fxTime = 1;   // fxTime < 1 — замедление частиц (смертельный удар)
 window.__G = { get S() { return S; }, F, camera, fx };
 
 function now() { return performance.now(); }
@@ -168,8 +169,9 @@ socket.on('state', s => {
   if (s.queue) lastQueue = s.queue; else s.queue = lastQueue;   // очередь приходит только при изменении
   S = s; recvAt = now();
   arena.sync(s);   // смена арены по серверу и её название в начале раунда
+  const enteringIntro = s.phase === 'intro' && phase !== 'intro';
   if (s.phase !== phase) onPhase(s.phase, phase);
-  if (s.round !== lastRound && s.phase === 'intro') newRound(s);
+  if (s.phase === 'intro' && (s.round !== lastRound || enteringIntro)) newRound(s);   // новый раунд/матч: вернуть головы, видимость и т.п.
   lastRound = s.round;
   syncFighters(s.fighters);
   updateQueue(s);
@@ -304,7 +306,7 @@ function updateFighters(dt, t) {
     let tgt = f.facing < 0 ? mirror(pose) : P({}, pose);
     tgt.hdy += (f.facing > 0 ? -0.7 : 0.7) * (tgt.rp < -1 ? 0.3 : 1);
     if (!v.vel) v.vel = zeroPose();
-    springPose(v.cur, v.vel, tgt, k * 1.6, Math.min(dt, 0.1));   // пружинное смешивание поз (без рывков скорости)
+    springPose(v.cur, v.vel, tgt, k * 1.6, Math.min(dt, 0.1) * (v.ov ? Math.max(0.15, fxTime) : 1));   // пружинное смешивание поз (без рывков скорости)
     const rig = v.rig;
     rig.root.scale.setScalar(rig.look.scale);
     // плавный разворот (через сторону камеры)
@@ -478,7 +480,7 @@ socket.on('fbStart', d => {
   fx.spark(bodyPoint(v), '#ff2010', 40, 3, 0.5, -1);
 });
 socket.on('fatalBlow', d => {
-  cine = { by: d.by, victim: d.victim, t0: now(), hits: new Set() };
+  cine = { by: d.by, victim: d.victim, t0: now(), hits: new Set(), len: d.len || 2900, char: d.char, st: {}, tracked: [] };
   smallText('СМЕРТЕЛЬНЫЙ УДАР', '#ff2a1a', 2200);
   say('Смертельный удар!'); sfx('gong'); setBars(true);
 });
@@ -498,7 +500,8 @@ socket.on('announce', a => {
 
 // ================= Рентген (X-ray): тело просвечивает, видно как ломаются кости =================
 let xray = null;
-const XR = { mat: new THREE.MeshBasicMaterial({ color: '#eaf4ff', transparent: true, opacity: 0.95, depthTest: false, depthWrite: false }),
+const XR = { body: new THREE.MeshStandardMaterial({ color: '#2a4a80', emissive: '#10203a', transparent: true, opacity: 0.22, depthWrite: false, roughness: 0.4 }),
+  mat: new THREE.MeshBasicMaterial({ color: '#eaf4ff', transparent: true, opacity: 0.95, depthTest: false, depthWrite: false }),
   crack: new THREE.MeshBasicMaterial({ color: '#ff2020', transparent: true, opacity: 0.9, depthTest: false, depthWrite: false }),
   cyl: new THREE.CylinderGeometry(1, 1, 1, 8), sph: new THREE.SphereGeometry(1, 14, 10), rib: new THREE.TorusGeometry(1, 0.08, 5, 16, Math.PI * 1.25), box: new THREE.BoxGeometry(1, 1, 1) };
 const XR_LINKS = [['Hips', 'Spine'], ['Spine', 'Spine1'], ['Spine1', 'Spine2'], ['Spine2', 'Neck'], ['Neck', 'Head'],
@@ -513,18 +516,18 @@ function startXray(v, part = 'Head', dur = 700, label = 'ХРУСТЬ!') {
   const links = XR_LINKS.map(([a, b]) => ({ a, b, m: add(XR.cyl), off: new THREE.Vector3(), rot: 0 }));
   const skull = add(XR.sph), jaw = add(XR.box), pelvis = add(XR.rib);
   const ribs = [0, 1, 2, 3, 4].map(() => add(XR.rib));
-  // скрываем тело полупрозрачным синим «рентгеном»
+  // тело — полупрозрачная синеватая «плёнка» рентгена: подменяем материалы только у жертвы
   const saved = [];
-  const mats = new Set(); v.rig.model.traverse(o => { if (o.material) [].concat(o.material).forEach(m => mats.add(m)); });
-  for (const e of v.rig.extras || []) e.mesh.traverse(o => { if (o.material) [].concat(o.material).forEach(m => mats.add(m)); });
-  for (const m of mats) { saved.push([m, m.transparent, m.opacity, m.depthWrite]); m.transparent = true; m.opacity = 0.16; m.depthWrite = false; }
+  const swap = (o) => { if (o.isMesh && o.material) { saved.push([o, o.material]); o.material = XR.body; } };
+  v.rig.model.traverse(swap);
+  for (const e of v.rig.extras || []) e.mesh.traverse(swap);
   xray = { v, part, t0: now(), dur, g, links, skull, jaw, pelvis, ribs, saved, broke: false, label, cracks: [] };
   PF.desatT = now() + dur; PF.zoom = Math.max(PF.zoom, 0.6); sfx('whooshBig');
 }
 function endXray() {
   if (!xray) return;
   scene.remove(xray.g);
-  for (const [m, tr, op, dw] of xray.saved) { m.transparent = tr; m.opacity = op; m.depthWrite = dw; }
+  for (const [o, m] of xray.saved) o.material = m;
   xray = null;
 }
 function updateXray() {
@@ -540,7 +543,8 @@ function updateXray() {
     fx.spark(p, '#ffffff', 40, 4, 0.5, 3); fx.streak(p, '#ffeeee', 20, 6, 0.3, 3, 0.05); fx.bleed(p, new THREE.Vector3(0, 1, 0), 60, 3.5, 1.4);
     sfx('crack'); setTimeout(() => sfx('crack'), 90); play('hit', 0.6, 1);
     shake = Math.max(shake, 0.35); PF.chroma = 0.035; whiteFlash(0.25); smallText(X.label, '#ffffff', 900);
-    for (const L of X.links) if (L.a === sp[0] || L.b === sp[1] || (X.part === 'Spine1' && L.a.startsWith('Spine'))) { L.off.set(rnd(-0.05, 0.05), rnd(-0.03, 0.03), rnd(-0.04, 0.04)); L.rot = rnd(-0.6, 0.6); }
+    const leg = X.part.endsWith('Leg') || X.part.endsWith('Arm');
+    for (const L of X.links) if (leg ? (L.a === X.part || L.b === X.part) : (L.a === sp[0] || L.b === sp[1] || (X.part === 'Spine1' && L.a.startsWith('Spine')))) { L.off.set(rnd(-0.05, 0.05), rnd(-0.03, 0.03), rnd(-0.04, 0.04)); L.rot = rnd(-0.6, 0.6); }
     for (let i = 0; i < 6; i++) { const c = new THREE.Mesh(XR.box, XR.crack); c.renderOrder = 1000; c.frustumCulled = false; X.g.add(c); X.cracks.push({ m: c, a: Math.random() * 6.28, l: rnd(0.04, 0.09) }); }
   }
   const sepK = br ? Math.min(1, (k - 0.42) * 4) : 0;
@@ -566,8 +570,8 @@ function updateXray() {
   });
   X.pelvis.position.copy(bw('Hips', _xa)); X.pelvis.scale.setScalar(0.12); X.pelvis.rotation.set(Math.PI / 2, 0, Math.PI * 0.62);
   if (X.cracks.length) {   // красные трещины в месте перелома
-    const c0 = bw(X.part === 'Spine1' ? 'Spine1' : X.part === 'Neck' ? 'Neck' : 'Head', _xa);
-    for (const c of X.cracks) { c.m.position.copy(c0).add(_xb.set(Math.cos(c.a) * 0.06, Math.sin(c.a) * 0.06 + (X.part === 'Head' ? 0.08 : 0), 0.08)); c.m.rotation.z = c.a; c.m.scale.set(c.l * sepK, 0.006, 0.006); }
+    const c0 = bw(X.part, _xa);
+    for (const c of X.cracks) { c.m.position.copy(c0).add(_xb.set(Math.cos(c.a) * 0.06, Math.sin(c.a) * 0.06 + (X.part === 'Head' ? 0.08 : 0), X.part.endsWith('Leg') ? 0.03 : 0.08)); c.m.rotation.z = c.a; c.m.scale.set(c.l * sepK, 0.006, 0.006); }
   }
   XR.mat.opacity = 0.95 * Math.min(1, el / 80) * Math.min(1, (X.dur - el) / 120);
 }
@@ -575,6 +579,60 @@ function updateXray() {
 const XR_FIN = { bolt: [1000, 'Spine1', 'ПОДЖАРЕН!'], hose: [900, 'Spine1', 'ХРУСТЬ!'], cheese: [1300, 'Head', 'ХРУСТЬ!'], belly: [1500, 'Spine1', 'ПОЗВОНОЧНИК!'],
   cane: [1700, 'Head', 'ЧЕРЕП!'], laser: [1500, 'Head', 'ХРУСТЬ!'], bite: [260, 'Neck', 'ШЕЯ!'], scream: [1300, 'Head', 'ЧЕРЕП!'], tongue: [320, 'Spine1', 'ХРУСТЬ!'],
   spit: [650, 'Head', 'ХРУСТЬ!'], ball: [1050, 'Head', 'ЧЕРЕП!'], sky: [2400, 'Spine1', 'ВСЕ КОСТИ!'] };
+
+
+// ================= Набор инструментов для смертельных ударов (fb/<боец>.js) =================
+function fbCleanup() {
+  if (!cine) return;
+  for (const o of cine.tracked) { scene.remove(o); o.traverse && o.traverse(m => { if (m.geometry && !m.geometry.userData.keep) m.geometry.dispose(); }); }
+  cine.tracked = []; endXray(); fxTime = 1;
+  for (const v of F.values()) if (v.rig && v.rig.root) v.rig.root.scale.setScalar(v.rig.baseScale || v.rig.root.scale.x);
+}
+function fbKit(A, V, el, t) {
+  const dirx = Math.sign(V.x - A.x) || 1;
+  const k = {
+    THREE, el, t, dirx, A, V, fx, scene, POSE, P, seqPose, mirror, LOOKS, st: cine.st,
+    sfx, play, smallText, whiteFlash, say, rnd, clamp,
+    shake: (a) => { shake = Math.max(shake, a); }, chroma: (a) => { PF.chroma = Math.max(PF.chroma, a); }, zoomFx: (a) => { PF.zoom = Math.max(PF.zoom, a); },
+    desat: (ms) => { PF.desatT = now() + ms; }, redFlash: (a) => { redFlashLevel = Math.max(redFlashLevel, a); },
+    slow: (s) => { fxTime = s; },                              // замедление частиц и пружин поз (0.1–1)
+    bone: (v, name) => v.rig.boneWorld(name, new THREE.Vector3()),   // мировая позиция кости бойца
+    head: (v) => v.rig.headWorld(),
+    once: (key, fn) => { if (!cine.hits.has(key)) { cine.hits.add(key); fn(); } },
+    at: (ms, key, fn) => { if (el >= ms && !cine.hits.has(key)) { cine.hits.add(key); fn(); } },
+    seg: (a, b) => clamp((el - a) / (b - a), 0, 1),            // прогресс отрезка времени 0..1
+    ease: (x) => x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2,
+    track: (o) => { scene.add(o); cine.tracked.push(o); return o; },   // объект удалится сам в конце
+    untrack: (o) => { scene.remove(o); cine.tracked = cine.tracked.filter(x => x !== o); },
+    xray: (part, ms, label) => startXray(V, part, ms, label),       // рентген: тело прозрачное, видны кости; ломается кость part
+    xrayOn: () => !!xray,
+    crunch: (pos, n = 1) => { for (let i = 0; i < n; i++) setTimeout(() => sfx('crunch'), i * 110); if (pos) { fx.spark(pos, '#ffffff', 30, 3, 0.5, 2); fx.bleed(pos, new THREE.Vector3(0, 1, 0), 40, 2.5, 1.2); } shake = Math.max(shake, 0.3); PF.chroma = Math.max(PF.chroma, 0.03); },
+    blood: (pos, dir, n = 40, sp = 3.5, spread = 1) => fx.bleed(pos, dir || new THREE.Vector3(dirx, 0.4, 0), n, sp, spread),
+    hit: (pos, color = '#ff3010', big = 1) => {   // стандартная вспышка удара
+      fx.flash(pos, 1.4 * big, color); fx.shock(pos, 1.5 * big, color, 0.4); fx.streak(pos, '#ffd0a0', 24 * big, 8, 0.3, 4, 0.07);
+      fx.bleed(pos, new THREE.Vector3(dirx, 0.4, 0), 40 * big, 3.5, 1); sfx('fbhit'); play('hit', 0.8, 1); shake = Math.max(shake, 0.22 * big); whiteFlash(0.25 * big); V.flash = 1;
+    },
+    hurt: () => { if (V.char === 'babka') play('babka_hurt' + (1 + Math.floor(Math.random() * 5)), 1, 1); else play('hurt' + (1 + Math.floor(Math.random() * 6)), 0.9, 1); },
+    cam: (pos, look) => ({ pos, look, cut: false }),
+    camCut: (pos, look) => ({ pos, look, cut: true }),
+    // камера у кости: часть тела крупным планом сбоку
+    boneCam: (v, name, dist = 0.7, up = 0.1) => { const b = v.rig.boneWorld(name, new THREE.Vector3()); const side = Math.sign(camPos.x - b.x) || 1; return { pos: new THREE.Vector3(b.x + side * dist * 0.6, b.y + up, dist), look: b, cut: false }; },
+    v3: (x, y, z) => new THREE.Vector3(x, y, z),
+  };
+  return k;
+}
+// запуск модуля: модуль возвращает { ap, vp, ak, vk, adx, ady, vdx, vdy, cam }
+function fbRun(MOD, el, A, V, t) {
+  const k = fbKit(A, V, el, t);
+  let r = null;
+  try { r = MOD.frame(k) || {}; } catch (e) { console.error('fb', A.char, e); r = {}; }
+  A.ov = { pose: r.ap || POSE.stance, k: r.ak || 30, dx: r.adx || 0, dy: r.ady || 0 };
+  V.ov = { pose: r.vp || POSE.hitHigh, k: r.vk || 24, dx: r.vdx || 0, dy: r.vdy || 0, sq: r.vsq || null };
+  redFlashLevel = Math.max(redFlashLevel, 0.3);
+  if (xray && r.xcam !== false) { const c = k.boneCam(V, xray.part === 'Spine1' ? 'Spine1' : xray.part, 0.85, 0.08); return { pos: c.pos, look: c.look, cut: false }; }
+  const mid = (A.x + V.x) / 2;
+  return r.cam || { pos: new THREE.Vector3(mid, 1.6, 3.6), look: new THREE.Vector3(mid, 1.2, 0), cut: false };
+}
 
 // ================= Смертельный удар: постановка =================
 const FB_HITS = [300, 700, 1150, 1650, 2150];
@@ -647,7 +705,9 @@ function cineFrame(t) {
   if (!cine.flying) cine.flying = [];
   // летящие предметы
   cine.flying = cine.flying.filter(f => { const k = Math.min(1, (now() - f.t0) / f.dur); f.o.g.position.lerpVectors(f.from, f.to, k); f.o.g.position.y += Math.sin(k * Math.PI) * 0.3; f.o.g.rotation.z -= 0.4; if (k >= 1) { scene.remove(f.o.g); return false; } return true; });
-  if (!S.cine && el > 2900) { cine = null; setBars(false); A.ov = null; V.ov = null; return null; }
+  if (!S.cine && el > (cine.len || 2900) + 200) { fbCleanup(); cine = null; setBars(false); A.ov = null; V.ov = null; fxTime = 1; return null; }
+  const MOD = FB_MODS[A.char];
+  if (MOD) return fbRun(MOD, el, A, V, t);
   const C = FBC[A.char] || FB_DEF;
   const dirx = Math.sign(V.x - A.x) || 1;
   let ap, vp, vdy = 0, adx = 0;
@@ -1129,14 +1189,14 @@ function updateCamera(dt, t) {
   if (!fin && (bigBall || acid || scanBar || ratSwarm || pooPile)) clearFatality();
   if (fin && phase !== 'fatality' && phase !== 'matchEnd') { clearFatality(); fin = null; }
   if (!cine && !fin) for (const v of F.values()) v.ov = null;
-  if (c) { pos = c.pos; look = c.look; cut = c.cut; kk = 10; }
-  else if (fz) { pos = fz.pos; look = fz.look; kk = 3; }
   updateXray();
-  if (xray && fz && !c) {   // рентген в добивании: камера наезжает на ломающуюся кость (в смертельном ударе — без смены камеры)
+  if (c) { pos = c.pos; look = c.look; cut = c.cut; kk = 10; }   // смертельный удар: камера постановки
+  else if (xray && fz) {   // рентген в добивании: камера наезжает на ломающуюся кость (в смертельном ударе — без смены камеры)
     const bp = xray.v.rig.boneWorld(xray.part === 'Spine1' ? 'Spine1' : xray.part, new THREE.Vector3());
     const side = Math.sign(camPos.x - bp.x) || 1;
     pos = new THREE.Vector3(bp.x + side * 0.55, bp.y + 0.12, 1.05); look = bp; kk = 14;
   }
+  else if (fz) { pos = fz.pos; look = fz.look; kk = 3; }   // добивание: камера добивания
   else if ($('lobby').style.display !== 'none' && previewRig && !Q.get('cam')) {
     pos = new THREE.Vector3(1.25, 1.5, 3.0); look = new THREE.Vector3(2.15, 1.2, 0); kk = 4;
   } else if (S && S.fighters.length === 2 && F.size === 2) {
@@ -1349,7 +1409,7 @@ function frame() {
   updatePreview(dt, t);
   updateCamera(dt, t);
   fx.syncProjectiles(S ? S.proj : [], WX, t);
-  fx.update(dt, camera);
+  fx.update(dt * fxTime, camera);
   updateHud();
   redFlashLevel = Math.max(0, redFlashLevel - dt * 1.2);
   whiteLevel = Math.max(0, whiteLevel - dt * 3);

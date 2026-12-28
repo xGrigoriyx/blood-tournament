@@ -79,6 +79,13 @@ export function sfx(type, k = 1) {
     case 'fart': { const o = Snd.actx.createOscillator(), g = Snd.actx.createGain(), fl = Snd.actx.createBiquadFilter(); o.type = 'sawtooth'; o.frequency.setValueAtTime(90, t); for (let i = 0; i < 10; i++) o.frequency.setValueAtTime(70 + Math.random() * 60, t + i * 0.04); fl.type = 'lowpass'; fl.frequency.value = 500; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.6 * k, t + 0.03); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.45); o.connect(fl).connect(g).connect(Snd.sfx); o.start(t); o.stop(t + 0.5); break; }
     case 'print': for (let i = 0; i < 6; i++) tone(t + i * 0.04, 'square', 900 + (i % 2) * 300, 900 + (i % 2) * 300, 0.03, 0.08); noiseHit(t, 'bandpass', 3000, 2500, 0.3, 0.25, 2); break;
     case 'squeak': for (let i = 0; i < 3; i++) tone(t + i * 0.07, 'sine', 2600 + Math.random() * 1200, 3400 + Math.random() * 800, 0.05, 0.12); break;
+    case 'crunch': {   // отчётливый хруст ломающейся кости: треск + щелчки + глухой удар
+      noiseHit(t, 'highpass', 2500, 1200, 0.09, 0.9); noiseHit(t + 0.03, 'bandpass', 1800, 700, 0.14, 0.8, 3);
+      for (let i = 0; i < 5; i++) tone(t + i * 0.022 + Math.random() * 0.01, 'square', 1400 + Math.random() * 900, 300, 0.02, 0.35);
+      tone(t, 'sine', 110, 35, 0.35, 1.0); noiseHit(t, 'lowpass', 500, 80, 0.3, 0.8); break;
+    }
+    case 'slowin': tone(t, 'sine', 400, 60, 0.6, 0.5); noiseHit(t, 'lowpass', 1200, 100, 0.7, 0.4); break;   // «уход» в замедление
+    case 'heart': for (const d of [0, 0.18]) tone(t + d, 'sine', 60, 40, 0.15, 0.9); break;
     case 'horn': for (const f of [311, 392]) tone(t, 'sawtooth', f, f, 0.55, 0.16); break;   // гудок говновоза
     case 'engine': for (let i = 0; i < 12; i++) tone(t + i * 0.09, 'sawtooth', 55 + (i % 3) * 6, 45, 0.09, 0.22); break;
     case 'brake': tone(t, 'square', 2600, 2200, 0.5, 0.06); noiseHit(t, 'highpass', 4000, 3000, 0.5, 0.15); break;
