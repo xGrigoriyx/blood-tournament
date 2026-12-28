@@ -104,6 +104,7 @@ const MOVES = {
 };
 // арены (клиент: public/js/arenas.js); на каждый матч — следующая из перемешанного круга
 const ARENAS = ['temple', 'pit', 'junk', 'forest'];
+const FB_LEN = 6500;   // длительность постановки смертельного удара (мс)
 const NORMALS = new Set(['jab', 'cross', 'kfin', 'knee', 'kick', 'kick2', 'spin', 'elbow', 'upper', 'sweep', 'rh', 'over']);
 
 // ---------- Комната: свой бой, своя очередь (общая арена или тренировка) ----------
@@ -473,9 +474,9 @@ function updateAction(p, o, t) {
       if (el >= m.st && el <= m.st + m.ac && p.hitIdx === 0 && live && inReach(p, o, m.rng, 'mid') && t >= o.invulnUntil && t >= o.downUntil) {
         p.hitIdx = 1; p.fbUsed = true; p.vx = 0; o.vx = 0; o.action = null; o.blocking = false; o.stunUntil = 0; o.airHit = false;
         o.x = Math.max(40, Math.min(STAGE_W - 40, p.x + p.facing * 90)); o.y = 0; o.vy = 0;
-        match.cine = { by: p.id, victim: o.id, t, until: t + 2700 };
+        match.cine = { by: p.id, victim: o.id, t, until: t + FB_LEN };
         projectiles = [];
-        emit('fatalBlow', { by: p.id, victim: o.id, char: p.char });
+        emit('fatalBlow', { by: p.id, victim: o.id, char: p.char, len: FB_LEN });
       }
       if (el > m.st + m.ac && p.hitIdx === 0) { p.hitIdx = 2; p.fbCd = t + 6000; }
       break;
