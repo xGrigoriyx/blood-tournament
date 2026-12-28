@@ -1,6 +1,7 @@
 // Модель бойца со скелетом: клон Xbot, своя раскраска, наклейка-фото, аксессуары, IK-позы
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { COSTUME, restyle, clothMaterial } from './costume.js';
 import { enhanceMaterial, makeBlob } from './gfx.js';
@@ -9,10 +10,10 @@ let BASE = null;
 const BASES = {};
 // свои модели бойцов (аватары из селфи)
 const CANE_DIR = -1, CANE_UP = 1;
-const CUSTOM = { ball: '/models/ball.glb', hair: '/models/hair.glb' };
+const CUSTOM = { ball: '/models/ball.glb', hair: '/models/hair.glb', fang: '/models/fang.glb', fat: '/models/fat.glb' };
 export async function loadBase() {
   if (BASE) return BASE;
-  const loader = new GLTFLoader();
+  const loader = new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder);   // сжатые модели (EXT_meshopt_compression)
   const [g, ...rest] = await Promise.all([loader.loadAsync(window.MODEL || '/models/human.glb'), ...Object.values(CUSTOM).map(u => loader.loadAsync(u).catch(() => null))]);
   BASE = g.scene;
   Object.keys(CUSTOM).forEach((k, i) => { if (rest[i]) BASES[k] = rest[i].scene; });
