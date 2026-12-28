@@ -146,6 +146,7 @@ let CHARS = {}, myId = null, joined = false, modelsReady = false;
 let S = null, recvAt = 0, phase = 'waiting', phaseAt = 0, lastRound = 0;
 const F = new Map();               // id -> вид бойца
 let fin = null, cine = null, koCam = null, introCam = 0;
+const _occBox = new THREE.Box3();
 let shake = 0, fxTime = 1;   // fxTime < 1 — замедление частиц (смертельный удар)
 window.__G = { get S() { return S; }, F, camera, fx };
 
@@ -566,7 +567,7 @@ const XR_FIN = { bolt: [1000, 'Spine1', 'ПОДЖАРЕН!'], hose: [900, 'Spine
 function fbCleanup() {
   if (!cine) return;
   for (const o of cine.tracked) { scene.remove(o); o.traverse && o.traverse(m => { if (m.geometry && !m.geometry.userData.keep) m.geometry.dispose(); }); }
-  cine.tracked = []; endXray(); fxTime = 1;
+  cine.tracked = []; endXray(); fxTime = 1; fx.flashScale = 1;
   for (const v of F.values()) if (v.rig && v.rig.root) v.rig.root.scale.setScalar(v.rig.baseScale || v.rig.root.scale.x);
 }
 function fbKit(A, V, el, t) {
@@ -604,6 +605,7 @@ function fbKit(A, V, el, t) {
 }
 // запуск модуля: модуль возвращает { ap, vp, ak, vk, adx, ady, vdx, vdy, cam }
 function fbRun(MOD, el, A, V, t) {
+  fx.flashScale = 0.4;   // вспышки на крупных планах не должны заливать кадр белым
   const k = fbKit(A, V, el, t);
   let r = null;
   try { r = MOD.frame(k) || {}; } catch (e) { console.error('fb', A.char, e); r = {}; }
@@ -1208,7 +1210,7 @@ function updateCamera(dt, t) {
 let redFlashLevel = 0;
 function redFlash(k) { redFlashLevel = Math.max(redFlashLevel, k); }
 let whiteLevel = 0;
-function whiteFlash(k) { whiteLevel = Math.max(whiteLevel, k); }
+function whiteFlash(k) { whiteLevel = Math.max(whiteLevel, cine ? Math.min(k, 0.14) : k); }   // в смертельном ударе без засветки всего экрана
 function setBars(on) { const h = on ? '9vh' : '0'; $('bars').style.height = h; $('bars2').style.height = h; }
 let bannerTimer = null;
 function showBanner(text, sub, red) {
@@ -1408,6 +1410,22 @@ function frame() {
   if (Math.abs(camera.fov - fovT) > 0.01) { camera.fov = fovT; camera.updateProjectionMatrix(); }
   // частицы: невидимые (прозрачность 0) не рисуем вовсе, видимые не рисуем в отражении воды
   scene.traverse(o => { if (o.isSprite || o.isPoints) o.layers.mask = o.material.opacity > 0.004 ? 2 : 4; });
+  // крупные планы постановок: камера не должна оказываться внутри шляп/аксессуаров/тела (иначе чёрный или серый экран)
+  const closeUp = !!(cine || fin);
+  if (!cine) fx.flashScale = 1;
+  const wantNear = closeUp ? 0.22 : 0.05;
+  if (camera.near !== wantNear) { camera.near = wantNear; camera.updateProjectionMatrix(); }
+  for (const v of F.values()) {
+    const ex = v.rig && v.rig.extras; if (!ex) continue;
+    for (const e of ex) {
+      if (!closeUp) { if (e._camHid) { e._camHid = false; e.mesh.visible = v.rig.root.visible; } continue; }
+      if (!e.mesh.visible && !e._camHid) continue;
+      _occBox.setFromObject(e.mesh).expandByScalar(0.12);
+      const inside = _occBox.containsPoint(camera.position);
+      if (inside && e.mesh.visible) { e.mesh.visible = false; e._camHid = true; }
+      else if (!inside && e._camHid) { e._camHid = false; e.mesh.visible = v.rig.root.visible; }
+    }
+  }
   renderer.shadowMap.needsUpdate = (++shadowFrame % shadowEvery) === 0;
   composer.render();
 }

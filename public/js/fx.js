@@ -145,7 +145,7 @@ export class FX {
   }
   shock(pos, size = 1, color = '#ffffff', life = 0.28) {
     const k = this.shocks[this.shi]; this.shi = (this.shi + 1) % this.shocks.length;
-    k.s.visible = true; k.s.position.copy(pos); k.life = k.max = life; k.size = size; k.s.material.color.set(color);
+    k.s.visible = true; k.s.position.copy(pos); k.life = k.max = life; k.size = size * (this.flashScale ?? 1); k.s.material.color.set(color);
   }
   mist(pos, n = 5, color = '#6a0000', size = 0.5) {
     for (let i = 0; i < n; i++) {
@@ -207,7 +207,7 @@ export class FX {
   }
   flash(pos, size = 1, color = '#ffffff') {
     const f = this.flashes[this.fi]; this.fi = (this.fi + 1) % this.flashes.length;
-    f.s.visible = true; f.s.position.copy(pos); f.life = f.max = 0.18; f.size = size; f.s.material.color.set(color); f.s.material.rotation = rnd(0, 6);
+    f.s.visible = true; f.s.position.copy(pos); f.life = f.max = 0.18; f.size = size * (this.flashScale ?? 1); f.s.material.color.set(color); f.s.material.rotation = rnd(0, 6);
   }
   ring(pos, color, axis = 'y', maxR = 2, life = 0.5, thick = 0.08) {
     const m = new THREE.Mesh(new THREE.TorusGeometry(1, thick, 6, 32), new THREE.MeshBasicMaterial({ color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
