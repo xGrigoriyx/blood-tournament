@@ -214,12 +214,20 @@ function wrapTexture() {   // тканевые обмотки
     for (let y = -20; y < h + 20; y += 11) { g.fillStyle = 'rgba(0,0,0,0.45)'; g.beginPath(); g.moveTo(0, y); g.lineTo(w, y + 14); g.lineTo(w, y + 16); g.lineTo(0, y + 2); g.fill(); g.fillStyle = 'rgba(255,255,255,0.25)'; g.fillRect(0, y + 4, w, 1); }
   }, [3, 1]);
 }
-function skirtTexture() {   // тёмная юбка в мелкий цветочек
-  return canvasTex(256, 256, (g, w, h) => {
-    g.fillStyle = '#2e2430'; g.fillRect(0, 0, w, h);
-    for (let i = 0; i < 90; i++) { const x = Math.random() * w, y = Math.random() * h; g.fillStyle = ['#b0405a', '#d8c070', '#7a8ab0'][i % 3]; for (let k = 0; k < 5; k++) { const a = k * 1.2566; g.beginPath(); g.arc(x + Math.cos(a) * 3, y + Math.sin(a) * 3, 2.2, 0, 7); g.fill(); } }
-    g.fillStyle = '#c8a050'; g.fillRect(0, h - 10, w, 4);
-  }, [4, 1]);
+function skirtTexture() {   // бордовая юбка в розочки, складки-тени, кайма по подолу
+  return canvasTex(512, 512, (g, w, h) => {
+    const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#4a1424'); gr.addColorStop(1, '#5e1a2c'); g.fillStyle = gr; g.fillRect(0, 0, w, h);
+    for (let x = 0; x < w; x += 32) { const sg = g.createLinearGradient(x, 0, x + 32, 0); sg.addColorStop(0, 'rgba(0,0,0,0.22)'); sg.addColorStop(0.5, 'rgba(255,255,255,0.05)'); sg.addColorStop(1, 'rgba(0,0,0,0.22)'); g.fillStyle = sg; g.fillRect(x, 0, 32, h); }
+    for (let i = 0; i < 70; i++) {
+      const x = Math.random() * w, y = Math.random() * (h - 70), r = 6 + Math.random() * 5;
+      g.fillStyle = '#2a5a2a'; g.beginPath(); g.ellipse(x - r, y + r * 0.6, r * 0.8, r * 0.35, -0.5, 0, 7); g.fill(); g.beginPath(); g.ellipse(x + r, y + r * 0.6, r * 0.8, r * 0.35, 0.5, 0, 7); g.fill();
+      g.fillStyle = ['#e06a80', '#f2d8a0', '#f0f0e8'][i % 3]; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+      g.strokeStyle = 'rgba(80,10,30,0.6)'; g.lineWidth = 1.5; for (let k = 1; k < 3; k++) { g.beginPath(); g.arc(x, y, r * k / 3, k, k + 4.5); g.stroke(); }
+    }
+    g.fillStyle = '#1e0a10'; g.fillRect(0, h - 62, w, 62);
+    g.fillStyle = '#d8b060'; g.fillRect(0, h - 60, w, 5); g.fillRect(0, h - 14, w, 5);
+    for (let x = 8; x < w; x += 24) { g.fillStyle = '#d8b060'; g.beginPath(); g.moveTo(x, h - 50); g.lineTo(x + 8, h - 36); g.lineTo(x, h - 22); g.lineTo(x - 8, h - 36); g.closePath(); g.fill(); }
+  }, [3, 1]);
 }
 function flapTexture(base, trim, sym) {   // набедренное полотнище: кайма и символ
   return canvasTex(128, 320, (g, w, h) => {
@@ -240,6 +248,7 @@ function textTexture(text, color, outline) {
   });
 }
 const _sw1 = new THREE.Vector3(), _sw2 = new THREE.Vector3(), _sw3 = new THREE.Vector3(), _sw4 = new THREE.Vector3(), _sw5 = new THREE.Vector3();
+const _skI = new THREE.Matrix4(), _sk1 = new THREE.Vector3(), _sk2 = new THREE.Vector3(), _sk3 = new THREE.Vector3(), _sk4 = new THREE.Vector3();
 const _swq = new THREE.Quaternion(), _qI = new THREE.Quaternion();
 
 export class Rig {
@@ -752,15 +761,14 @@ export class Rig {
       this.attach('Spine', wc, this.relTo('Spine', 0.03, 1.16, 0.16));
     }
     if (char === 'babka') {
-      // длинная юбка (колоколом) и фартук
-      const skirtM = MAT('skirt', () => new THREE.MeshStandardMaterial({ map: skirtTexture(), roughness: 0.9, side: THREE.DoubleSide }));
-      const skirt = new THREE.Mesh(GEO('skirt', () => {
-        const pts = []; for (let i = 0; i <= 10; i++) { const t = i / 10; pts.push(new THREE.Vector2(0.17 + 0.22 * Math.pow(t, 1.2), -t * 0.64)); }
-        const g = new THREE.LatheGeometry(pts, 36); g.scale(1, 1, 0.9);
-        const pa = g.attributes.position; for (let i = 0; i < pa.count; i++) { const a = Math.atan2(pa.getX(i), pa.getZ(i)), y = pa.getY(i), k = 1 + 0.05 * Math.sin(a * 11) * (-y / 0.66); pa.setX(i, pa.getX(i) * k); pa.setZ(i, pa.getZ(i) * k); }
-        g.computeVertexNormals(); return g;
-      }), skirtM);
-      this.attach('Hips', skirt, this.relTo('Hips', 0, 1.06, 0.01), { swing: 'avg', swingK: 0.35 });
+      // длинная юбка-«ткань»: каждый кадр драпируется по ногам (см. updateSkirt) и качается по инерции
+      const skirtM = MAT('skirt2', () => new THREE.MeshStandardMaterial({ map: skirtTexture(), roughness: 0.88, side: THREE.DoubleSide }));
+      const SEG = 48, RING = 14, LEN = 0.66;
+      const pts = []; for (let i = 0; i <= RING; i++) { const t = i / RING; pts.push(new THREE.Vector2(0.165 + 0.2 * Math.pow(t, 1.15), -t * LEN)); } pts.reverse();   // подол внизу текстуры
+      const sg = new THREE.LatheGeometry(pts, SEG); sg.scale(1, 1, 0.88);
+      const skirt = new THREE.Mesh(sg, skirtM); skirt.frustumCulled = false;
+      this.attach('Hips', skirt, this.relTo('Hips', 0, 1.06, 0.01));
+      this.skirt = { mesh: skirt, base: Float32Array.from(sg.attributes.position.array), len: LEN, sway: new THREE.Vector3(), swayV: new THREE.Vector3(), lastP: null, lastT: 0 };
       const apron = new THREE.Mesh(GEO('apron', () => flapGeo(0.26, 0.5, 0.02)), MAT('apron', () => new THREE.MeshStandardMaterial({ map: flapTexture('#f2eee4', '#c0203a', 'flower'), roughness: 0.85, side: THREE.DoubleSide })));
       this.attach('Hips', apron, this.relTo('Hips', 0, 1.03, 0.165), { swing: 'front' });
     }
@@ -886,6 +894,53 @@ export class Rig {
       if (e.opts.swing) this.swingExtra(e);
     }
     if (this.arcs) this.updateArcs();
+    if (this.skirt) this.updateSkirt();
+  }
+
+  // юбка как ткань: ниже любой точки ноги ткань не может быть ближе к центру (свисает с колена «шатром»),
+  // плюс складки и раскачивание подола по инерции
+  updateSkirt() {
+    const S = this.skirt, m = S.mesh, B = this.bones;
+    m.visible = this.root.visible;
+    const nowT = performance.now() / 1000, dt = S.lastT ? Math.min(0.05, nowT - S.lastT) : 0.016; S.lastT = nowT;
+    m.updateMatrixWorld(true);
+    const inv = _skI.copy(m.matrixWorld).invert(), sc = m.scale.x || 1;
+    // точки ног в системе юбки
+    const P = S.pts || (S.pts = Array.from({ length: 10 }, () => new THREE.Vector3()));
+    let n = 0;
+    for (const side of ['Left', 'Right']) {
+      const h = B[side + 'UpLeg'].getWorldPosition(_sk1).applyMatrix4(inv), k = B[side + 'Leg'].getWorldPosition(_sk2).applyMatrix4(inv), a = B[side + 'Foot'].getWorldPosition(_sk3).applyMatrix4(inv);
+      P[n++].lerpVectors(h, k, 0.5); P[n++].copy(k); P[n++].lerpVectors(k, a, 0.35); P[n++].lerpVectors(k, a, 0.7); P[n++].copy(a);
+    }
+    // инерция: подол отстаёт от движения бёдер
+    const hp = B.Hips.getWorldPosition(_sk1);
+    if (S.lastP) {
+      const vel = _sk2.copy(hp).sub(S.lastP).divideScalar(dt);
+      const want = _sk3.copy(vel).multiplyScalar(-0.06).clampLength(0, 0.18);
+      S.swayV.addScaledVector(_sk4.copy(want).sub(S.sway), dt * 60).multiplyScalar(Math.exp(-dt * 7));
+      S.sway.addScaledVector(S.swayV, dt);
+    } else S.lastP = new THREE.Vector3();
+    S.lastP.copy(hp);
+    const swayL = _sk4.copy(S.sway).transformDirection(inv).multiplyScalar(S.sway.length() / sc);
+    const pos = m.geometry.attributes.position, A = pos.array, base = S.base, legR = 0.1;
+    for (let i = 0; i < pos.count; i++) {
+      const bx = base[i * 3], by = base[i * 3 + 1], bz = base[i * 3 + 2];
+      const r0 = Math.hypot(bx, bz), dx = bx / r0, dz = bz / r0, t = -by / S.len;
+      let r = r0;
+      for (let j = 0; j < 10; j++) {
+        const p = P[j]; if (p.y < by - 0.02) continue;   // ткань свисает только с точек, что выше
+        const d = p.x * dx + p.z * dz; if (d <= 0) continue;
+        const lat = Math.abs(p.x * dz - p.z * dx);
+        const req = (d + legR) * Math.max(0, 1 - lat / (0.22 + 0.25 * t));   // «шатёр» вокруг колена
+        if (req > r) r = req;
+      }
+      const fold = 1 + 0.045 * Math.sin(Math.atan2(bx, bz) * 9 + nowT * 1.5 * 0) * t;
+      A[i * 3] = dx * r * fold + swayL.x * t * t;
+      A[i * 3 + 1] = by + (r - r0) * 0.25 * t;   // подол чуть приподнимается, когда натянут
+      A[i * 3 + 2] = dz * r * fold + swayL.z * t * t;
+    }
+    pos.needsUpdate = true;
+    m.geometry.computeVertexNormals();
   }
 
   // полотнища и плащ не проходят сквозь бёдра: отклоняются вслед за ногой

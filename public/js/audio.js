@@ -13,7 +13,7 @@ export function initAudio() {
   for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3); }
   Snd.verb = actx.createConvolver(); Snd.verb.buffer = ir;
   const vg = actx.createGain(); vg.gain.value = 0.25; Snd.verb.connect(vg).connect(comp);
-  for (const n of ['hit', 'hurt1', 'hurt2', 'hurt3', 'hurt4', 'hurt5', 'hurt6', 'death1', 'death2', 'fire'])
+  for (const n of ['hit', 'hurt1', 'hurt2', 'hurt3', 'hurt4', 'hurt5', 'hurt6', 'death1', 'death2', 'fire', 'babka_hurt1', 'babka_hurt2', 'babka_hurt3', 'babka_hurt4', 'babka_hurt5', 'babka_hit1', 'babka_hit2', 'babka_hit3', 'babka_say1', 'babka_say2'])
     fetch('/sounds/' + n + '.mp3').then(r => r.arrayBuffer()).then(d => actx.decodeAudioData(d)).then(b => Snd.bufs[n] = b).catch(() => {});
   startMusic();
 }
@@ -79,6 +79,10 @@ export function sfx(type, k = 1) {
     case 'fart': { const o = Snd.actx.createOscillator(), g = Snd.actx.createGain(), fl = Snd.actx.createBiquadFilter(); o.type = 'sawtooth'; o.frequency.setValueAtTime(90, t); for (let i = 0; i < 10; i++) o.frequency.setValueAtTime(70 + Math.random() * 60, t + i * 0.04); fl.type = 'lowpass'; fl.frequency.value = 500; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.6 * k, t + 0.03); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.45); o.connect(fl).connect(g).connect(Snd.sfx); o.start(t); o.stop(t + 0.5); break; }
     case 'print': for (let i = 0; i < 6; i++) tone(t + i * 0.04, 'square', 900 + (i % 2) * 300, 900 + (i % 2) * 300, 0.03, 0.08); noiseHit(t, 'bandpass', 3000, 2500, 0.3, 0.25, 2); break;
     case 'squeak': for (let i = 0; i < 3; i++) tone(t + i * 0.07, 'sine', 2600 + Math.random() * 1200, 3400 + Math.random() * 800, 0.05, 0.12); break;
+    case 'horn': for (const f of [311, 392]) tone(t, 'sawtooth', f, f, 0.55, 0.16); break;   // гудок говновоза
+    case 'engine': for (let i = 0; i < 12; i++) tone(t + i * 0.09, 'sawtooth', 55 + (i % 3) * 6, 45, 0.09, 0.22); break;
+    case 'brake': tone(t, 'square', 2600, 2200, 0.5, 0.06); noiseHit(t, 'highpass', 4000, 3000, 0.5, 0.15); break;
+    case 'gush': noiseHit(t, 'lowpass', 900, 300, 0.6, 0.7, 1.5); tone(t, 'sine', 80, 60, 0.6, 0.4); break;
     case 'beep': tone(t, 'square', 2800, 2800, 0.18, 0.35); break;
     case 'gong': for (const f of [110, 165, 222, 330]) tone(t, 'sine', f, f * 0.98, 2.2, 0.25); break;
   }

@@ -137,6 +137,13 @@ socket.on('feed', msg => {
 });
 
 let lastQueue = [];
+// бабка иногда что-то приговаривает во время боя
+let babkaVoiceT = 0, babkaSayAt = 0;
+setInterval(() => {
+  if (!S || S.phase !== 'fight' || !(S.fighters || []).some(f => f.char === 'babka' && !f.dead)) { babkaSayAt = 0; return; }
+  if (!babkaSayAt) babkaSayAt = now() + 4000 + Math.random() * 6000;
+  if (now() > babkaSayAt && now() - babkaVoiceT > 1500) { babkaVoiceT = now(); play('babka_say' + (1 + Math.floor(Math.random() * 2)), 1, 1.1); babkaSayAt = now() + 9000 + Math.random() * 10000; }
+}, 500);
 const _cv1 = new THREE.Vector3(), _cv2 = new THREE.Vector3(), _cv3 = new THREE.Vector3(), _cz = new THREE.Vector3(0, 0, -1);
 socket.on('state', s => {
   if (s.queue) lastQueue = s.queue; else s.queue = lastQueue;   // очередь приходит только при изменении
@@ -301,7 +308,7 @@ function updateFighters(dt, t) {
     if (rig.caneMesh) rig.caneMesh.visible = !f.hidden && !hide && !(S.proj || []).some(p => p.k === 'cane' && p.o === f.id);
     if (rig.caneMesh && rig.caneMesh.visible) {   // трость: в ударе продолжает предплечье, в покое — кончиком в пол
       const hpos = rig.boneWorld('RightHand', _cv1), el = rig.boneWorld('RightForeArm', _cv2);
-      const swing = ['knees', 'cane', 'fatality'].includes(f.act);
+      const swing = ['knees', 'cane', 'fatality', 'fb'].includes(f.act);
       const dir = swing ? hpos.clone().sub(el).normalize() : _cv3.set(f.facing * 0.3, -1, 0.15).normalize();
       if (swing && f.act === 'knees') dir.lerp(_cv3.set(f.facing, -0.35, 0).normalize(), 0.5).normalize();
       v.caneDir = v.caneDir ? v.caneDir.lerp(dir, Math.min(1, dt * 25)).normalize() : dir.clone();
@@ -360,7 +367,10 @@ socket.on('hit', h => {
   v.flash = 1;
   play('hit', h.heavy ? 0.85 : 1.05, h.heavy ? 1 : 0.8);
   sfx(h.heavy ? 'crack' : 'punch');
-  if (Math.random() < 0.55 && !h.ko) play('hurt' + (1 + Math.floor(Math.random() * 6)), 1, 0.85);
+  // голос бабки: свои звуки, когда её бьют и когда бьёт она
+  if (!h.blocked && v && v.char === 'babka' && now() - babkaVoiceT > 450) { babkaVoiceT = now(); play('babka_hurt' + (1 + Math.floor(Math.random() * 5)), 1, 1); }
+  else if (!h.blocked && a && a.char === 'babka' && now() - babkaVoiceT > 450 && Math.random() < 0.8) { babkaVoiceT = now(); play('babka_hit' + (1 + Math.floor(Math.random() * 3)), 1, 1); }
+  else if (Math.random() < 0.55 && !h.ko) play('hurt' + (1 + Math.floor(Math.random() * 6)), 1, 0.85);
   shake = Math.max(shake, h.heavy ? 0.16 : 0.07);
   if (h.kind === 'bolt') { fx.spark(pos, '#8ac8ff', 30, 5, 0.5, 1); fx.lightning(pos.clone().add(new THREE.Vector3(0, 0.6, 0)), pos.clone().add(new THREE.Vector3(0, -0.6, 0)), '#bfe0ff', 0.2, 8, 0.2); }
   if (h.kind === 'spit') fx.spark(pos, '#8aff2a', 26, 3, 0.6, 5);
@@ -466,39 +476,188 @@ socket.on('announce', a => {
   if (a.kind === 'win') setBars(false);
 });
 
+
+// ================= Рентген (X-ray): тело просвечивает, видно как ломаются кости =================
+let xray = null;
+const XR = { mat: new THREE.MeshBasicMaterial({ color: '#eaf4ff', transparent: true, opacity: 0.95, depthTest: false, depthWrite: false }),
+  crack: new THREE.MeshBasicMaterial({ color: '#ff2020', transparent: true, opacity: 0.9, depthTest: false, depthWrite: false }),
+  cyl: new THREE.CylinderGeometry(1, 1, 1, 8), sph: new THREE.SphereGeometry(1, 14, 10), rib: new THREE.TorusGeometry(1, 0.08, 5, 16, Math.PI * 1.25), box: new THREE.BoxGeometry(1, 1, 1) };
+const XR_LINKS = [['Hips', 'Spine'], ['Spine', 'Spine1'], ['Spine1', 'Spine2'], ['Spine2', 'Neck'], ['Neck', 'Head'],
+  ['LeftUpLeg', 'LeftLeg'], ['LeftLeg', 'LeftFoot'], ['RightUpLeg', 'RightLeg'], ['RightLeg', 'RightFoot'],
+  ['LeftArm', 'LeftForeArm'], ['LeftForeArm', 'LeftHand'], ['RightArm', 'RightForeArm'], ['RightForeArm', 'RightHand'], ['LeftShoulder', 'RightShoulder']];
+const _xa = new THREE.Vector3(), _xb = new THREE.Vector3(), _xu = new THREE.Vector3(0, 1, 0);
+function startXray(v, part = 'Head', dur = 700, label = 'ХРУСТЬ!') {
+  if (!v || !v.rig) return;
+  endXray();
+  const g = new THREE.Group(); g.renderOrder = 999; scene.add(g);
+  const add = (geo, mat = XR.mat) => { const m = new THREE.Mesh(geo, mat); m.renderOrder = 999; m.frustumCulled = false; g.add(m); return m; };
+  const links = XR_LINKS.map(([a, b]) => ({ a, b, m: add(XR.cyl), off: new THREE.Vector3(), rot: 0 }));
+  const skull = add(XR.sph), jaw = add(XR.box), pelvis = add(XR.rib);
+  const ribs = [0, 1, 2, 3, 4].map(() => add(XR.rib));
+  // скрываем тело полупрозрачным синим «рентгеном»
+  const saved = [];
+  const mats = new Set(); v.rig.model.traverse(o => { if (o.material) [].concat(o.material).forEach(m => mats.add(m)); });
+  for (const e of v.rig.extras || []) e.mesh.traverse(o => { if (o.material) [].concat(o.material).forEach(m => mats.add(m)); });
+  for (const m of mats) { saved.push([m, m.transparent, m.opacity, m.depthWrite]); m.transparent = true; m.opacity = 0.16; m.depthWrite = false; }
+  xray = { v, part, t0: now(), dur, g, links, skull, jaw, pelvis, ribs, saved, broke: false, label, cracks: [] };
+  PF.desatT = now() + dur; PF.zoom = Math.max(PF.zoom, 0.6); sfx('whooshBig');
+}
+function endXray() {
+  if (!xray) return;
+  scene.remove(xray.g);
+  for (const [m, tr, op, dw] of xray.saved) { m.transparent = tr; m.opacity = op; m.depthWrite = dw; }
+  xray = null;
+}
+function updateXray() {
+  if (!xray) return;
+  const X = xray, el = now() - X.t0, rig = X.v.rig;
+  if (el > X.dur || !rig.root.visible) { endXray(); return; }
+  const k = el / X.dur, br = k > 0.42;
+  const bw = (n, out) => rig.boneWorld(n, out);
+  const sp = X.part === 'Head' ? ['Neck', 'Head'] : X.part === 'Neck' ? ['Spine2', 'Neck'] : ['Spine1', 'Spine2'];
+  if (br && !X.broke) {   // момент перелома
+    X.broke = true;
+    const p = bw(X.part === 'Spine1' ? 'Spine1' : X.part, new THREE.Vector3());
+    fx.spark(p, '#ffffff', 40, 4, 0.5, 3); fx.streak(p, '#ffeeee', 20, 6, 0.3, 3, 0.05); fx.bleed(p, new THREE.Vector3(0, 1, 0), 60, 3.5, 1.4);
+    sfx('crack'); setTimeout(() => sfx('crack'), 90); play('hit', 0.6, 1);
+    shake = Math.max(shake, 0.35); PF.chroma = 0.035; whiteFlash(0.25); smallText(X.label, '#ffffff', 900);
+    for (const L of X.links) if (L.a === sp[0] || L.b === sp[1] || (X.part === 'Spine1' && L.a.startsWith('Spine'))) { L.off.set(rnd(-0.05, 0.05), rnd(-0.03, 0.03), rnd(-0.04, 0.04)); L.rot = rnd(-0.6, 0.6); }
+    for (let i = 0; i < 6; i++) { const c = new THREE.Mesh(XR.box, XR.crack); c.renderOrder = 1000; c.frustumCulled = false; X.g.add(c); X.cracks.push({ m: c, a: Math.random() * 6.28, l: rnd(0.04, 0.09) }); }
+  }
+  const sepK = br ? Math.min(1, (k - 0.42) * 4) : 0;
+  for (const L of X.links) {
+    bw(L.a, _xa); bw(L.b, _xb);
+    const len = _xa.distanceTo(_xb); if (len < 0.01) { L.m.visible = false; continue; }
+    L.m.visible = true;
+    const thick = L.a.includes('Spine') || L.a === 'Hips' || L.a === 'Neck' ? 0.028 : L.a.includes('Shoulder') ? 0.014 : 0.02;
+    L.m.position.lerpVectors(_xa, _xb, 0.5).addScaledVector(L.off, sepK);
+    L.m.quaternion.setFromUnitVectors(_xu, _xb.sub(_xa).normalize());
+    if (L.rot) L.m.rotateZ(L.rot * sepK);
+    L.m.scale.set(thick, len * (L.rot ? 0.9 : 1), thick);
+  }
+  const hp = bw('Head', _xa);
+  X.skull.position.copy(hp).add(_xb.set(0, 0.08, 0)); X.skull.scale.set(0.09, 0.105, 0.1);
+  X.jaw.position.copy(hp).add(_xb.set(0, -0.02, 0.05)); X.jaw.scale.set(0.08, 0.03, 0.06);
+  if (X.part === 'Head' && br) { X.skull.position.x += rnd(-0.01, 0.01) * sepK; X.jaw.position.y -= 0.05 * sepK; X.jaw.rotation.z = 0.6 * sepK; }
+  const s1 = bw('Spine1', _xa), s2 = bw('Spine2', _xb);
+  X.ribs.forEach((r, i) => {
+    r.position.lerpVectors(s1, s2, i / 4).add(new THREE.Vector3(0, 0, 0.04)); r.scale.setScalar(0.11 - Math.abs(i - 2) * 0.008);
+    r.rotation.set(Math.PI / 2, 0, -Math.PI * 0.125 + Math.PI);
+    if (X.part === 'Spine1' && br && i % 2) { r.position.z += 0.06 * sepK; r.rotation.y = 0.7 * sepK * (i - 2); }
+  });
+  X.pelvis.position.copy(bw('Hips', _xa)); X.pelvis.scale.setScalar(0.12); X.pelvis.rotation.set(Math.PI / 2, 0, Math.PI * 0.62);
+  if (X.cracks.length) {   // красные трещины в месте перелома
+    const c0 = bw(X.part === 'Spine1' ? 'Spine1' : X.part === 'Neck' ? 'Neck' : 'Head', _xa);
+    for (const c of X.cracks) { c.m.position.copy(c0).add(_xb.set(Math.cos(c.a) * 0.06, Math.sin(c.a) * 0.06 + (X.part === 'Head' ? 0.08 : 0), 0.08)); c.m.rotation.z = c.a; c.m.scale.set(c.l * sepK, 0.006, 0.006); }
+  }
+  XR.mat.opacity = 0.95 * Math.min(1, el / 80) * Math.min(1, (X.dur - el) / 120);
+}
+// моменты рентгена в добиваниях: [время, кость, надпись]
+const XR_FIN = { bolt: [1000, 'Spine1', 'ПОДЖАРЕН!'], hose: [900, 'Spine1', 'ХРУСТЬ!'], cheese: [1300, 'Head', 'ХРУСТЬ!'], belly: [1500, 'Spine1', 'ПОЗВОНОЧНИК!'],
+  cane: [1700, 'Head', 'ЧЕРЕП!'], laser: [1500, 'Head', 'ХРУСТЬ!'], bite: [260, 'Neck', 'ШЕЯ!'], scream: [1300, 'Head', 'ЧЕРЕП!'], tongue: [320, 'Spine1', 'ХРУСТЬ!'],
+  spit: [650, 'Head', 'ХРУСТЬ!'], ball: [1050, 'Head', 'ЧЕРЕП!'], sky: [2400, 'Spine1', 'ВСЕ КОСТИ!'] };
+
 // ================= Смертельный удар: постановка =================
 const FB_HITS = [300, 700, 1150, 1650, 2150];
+// момент удара внутри каждого приёма (мс от начала, как st на сервере)
+const FB_IMPACT = { cross: 80, knee: 90, over: 220, elbow: 100, upper: 130, bolt: 260, grab: 80, bite: 60, claw: 80, scream: 260, spin: 160, kick2: 110,
+  tongue: 260, kick: 110, spit: 260, whip: 220, ball: 260, rats: 200, cheese: 240, knees: 160, caneHit: 170, hose: 200, stink: 260, belly: 140 };
+// у каждого бойца своя серия из 5 ударов: приём, поза жертвы, куда попадает, эффект
+const H = POSE.hitHigh, M_ = POSE.hitMid, AH = POSE.airhit;
+const FBC = {
+  ded:    { m: ['bolt', 'bolt', 'cross', 'bolt', 'upper'], v: [H, M_, H, H, AH], col: '#9ad0ff', eff: 'bolt', say: ['', 'ГРОМ!', '', 'МОЛНИЯ!', ''] },
+  fang:   { m: ['grab', 'bite', 'bite', 'claw', 'claw'], v: [POSE.grabbed, POSE.grabbed, POSE.grabbed, M_, AH], col: '#ff2030', eff: 'bite', near: [1, 1, 1, 0, 0], say: ['', 'КУСЬ!', '', '', 'ВЫПИТ!'] },
+  hair:   { m: ['scream', 'scream', 'spin', 'scream', 'kick2'], v: [POSE.dizzy, POSE.dizzy, H, POSE.dizzy, AH], col: '#ff4060', eff: 'scream', say: ['', 'А-А-А!', '', '', ''] },
+  frog:   { m: ['tongue', 'tongue', 'kick', 'tongue', 'upper'], v: [H, M_, M_, H, AH], col: '#7aff6a', eff: 'tongue', say: ['', 'ШЛЁП!', '', 'КВА!', ''] },
+  tongue: { m: ['spit', 'whip', 'whip', 'spit', 'upper'], v: [H, M_, H, H, AH], col: '#b0ff40', eff: 'spit', say: ['ТЬФУ!', '', 'ХЛЫСЬ!', '', ''] },
+  ball:   { m: ['ball', 'ball', 'kick2', 'ball', 'spin'], v: [H, M_, M_, H, AH], col: '#ff8fc0', eff: 'ball', proj: [1, 1, 0, 1, 0], say: ['', 'ГОЛ!', '', 'ЕЩЁ ГОЛ!', ''] },
+  rat:    { m: ['rats', 'cheese', 'rats', 'claw', 'upper'], v: [POSE.dizzy, H, M_, M_, AH], col: '#ffd040', eff: 'rat', proj: [0, 1, 0, 0, 0], say: ['КРЫСЫ!', 'СЫР!', '', '', ''] },
+  babka:  { m: ['knees', 'caneHit', 'caneHit', 'caneHit', 'upper'], v: [POSE.kneel, POSE.kneel, POSE.kneel, POSE.kneel, AH], col: '#e0b070', eff: 'cane', near: [1, 1, 1, 1, 0], say: ['НА КОЛЕНИ!', '', 'ЗА ПЕНСИЮ!', '', 'ИДИ РАБОТАЙ!'] },
+  poo:    { m: ['hose', 'hose', 'stink', 'hose', 'upper'], v: [H, M_, POSE.dizzy, H, AH], col: '#8a5a20', eff: 'poo', say: ['', 'ПОЛУЧАЙ!', 'ФУУУ!', '', ''] },
+  fat:    { m: ['belly', 'belly', 'cross', 'belly', 'upper'], v: [M_, M_, H, M_, AH], col: '#ffc060', eff: 'belly', near: [1, 1, 0, 1, 0], say: ['ПУЗОМ!', '', '', 'ЕЩЁ ПУЗОМ!', ''] },
+};
+const FB_DEF = { m: ['cross', 'knee', 'over', 'elbow', 'upper'], v: [H, M_, H, H, AH], col: '#ff3010', eff: '' };
+function fbProj(k, from, to, dur) {   // летящий предмет для смертельного удара
+  const o = fx.makeProj(k); o.g.position.copy(from); scene.add(o.g);
+  cine.flying.push({ o, from: from.clone(), to: to.clone(), t0: now(), dur });
+}
+function fbEffect(C, i, A, V, pos, dirx) {
+  const last = i === 4, col = C.col;
+  switch (C.eff) {
+    case 'bolt': {
+      fx.lightning(new THREE.Vector3(pos.x + rnd(-0.5, 0.5), 7, 0), pos, '#bfe4ff', 0.35, 14, last ? 0.8 : 0.45);
+      fx.lightning(A.rig.boneWorld('RightHand', new THREE.Vector3()), pos, '#9ad0ff', 0.25, 8, 0.3);
+      fx.ring(pos, '#9ad0ff', 'z', last ? 2.5 : 1.4, 0.4); fx.pulse(pos, '#9ad0ff', 40); sfx('thunder'); break;
+    }
+    case 'bite': {
+      const neck = bodyPoint(V, 'Neck');
+      if (i >= 1 && i <= 2) { fx.fountain(neck, 10); fx.mist(neck, 8, '#8a0000', 0.6); }
+      else fx.streak(pos, '#ff3040', 24, 7, 0.3, 4, 0.06);
+      break;
+    }
+    case 'scream': {
+      const hp = bodyPoint(A, 'Head');
+      for (let r = 0; r < 3; r++) fx.ring(hp.clone().lerp(pos, 0.3 + r * 0.3), '#ff5070', 'x', 0.8 + r * 0.4, 0.4, 0.05);
+      fx.spark(pos, '#ff8090', 16, 4, 0.4, 2); break;
+    }
+    case 'tongue': case 'spit': {
+      const mouth = bodyPoint(A, 'Head');
+      if (C.m[i] === 'tongue' || C.m[i] === 'whip') fx.tongue(mouth, dirx, Math.abs(V.x - A.x) + 0.2, 0.35, C.eff === 'tongue' ? '#ff6a9a' : '#ff5a8a', 0.06);
+      else { fx.spark(pos, '#b0ff40', 30, 3, 0.6, 3); fx.mist(pos, 6, '#6a9a10', 0.5); }
+      break;
+    }
+    case 'ball': fx.spark(pos, '#ffffff', 14, 5, 0.3, 4); fx.ring(pos, '#ff8fc0', 'x', 1.2, 0.3); break;
+    case 'rat': {
+      if (C.m[i] === 'rats' || C.m[i] === 'claw') for (let k = 0; k < 6; k++) fx.spark(pos.clone().add(new THREE.Vector3(rnd(-0.3, 0.3), rnd(-0.5, 0.2), 0)), '#8a6a50', 4, 2, 0.4, 3);
+      sfx('squeak'); break;
+    }
+    case 'cane': fx.spark(pos, '#ffd080', 10, 3, 0.3, 2); if (i === 0) sfx('crack'); break;
+    case 'poo': {
+      fx.spark(pos, '#6a4010', 40, 4, 0.7, 6); fx.mist(pos, 6, C.m[i] === 'stink' ? '#7a8a20' : '#5a3a10', 0.7);
+      if (C.m[i] === 'stink') sfx('fart'); break;
+    }
+    case 'belly': fx.dust(new THREE.Vector3(V.x, 0.1, 0), 12, '#8a7a70', 0.8, 1.5); fx.ring(pos, '#ffc060', 'x', 1.6, 0.35); break;
+  }
+  if (C.say && C.say[i]) smallText(C.say[i], col, 700);
+}
 function cineFrame(t) {
   if (!cine || !S) return null;
   const el = S.cine ? S.cine.el + (now() - recvAt) : now() - cine.t0;
   const A = view(cine.by), V = view(cine.victim);
   if (!A || !V) return null;
+  if (!cine.flying) cine.flying = [];
+  // летящие предметы
+  cine.flying = cine.flying.filter(f => { const k = Math.min(1, (now() - f.t0) / f.dur); f.o.g.position.lerpVectors(f.from, f.to, k); f.o.g.position.y += Math.sin(k * Math.PI) * 0.3; f.o.g.rotation.z -= 0.4; if (k >= 1) { scene.remove(f.o.g); return false; } return true; });
   if (!S.cine && el > 2900) { cine = null; setBars(false); A.ov = null; V.ov = null; return null; }
-  let ap, vp, vdy = 0;
+  const C = FBC[A.char] || FB_DEF;
+  const dirx = Math.sign(V.x - A.x) || 1;
+  let ap, vp, vdy = 0, adx = 0;
   const idx = FB_HITS.findIndex((h, i) => el >= h && (i === FB_HITS.length - 1 || el < FB_HITS[i + 1]));
-  if (el < 300) { ap = seqPose('fb', 300, {}); vp = POSE.stance; }
+  // предметы вылетают чуть раньше удара
+  if (C.proj) FB_HITS.forEach((h, i) => { if (C.proj[i] && el >= h - 200 && !cine.hits.has('p' + i)) { cine.hits.add('p' + i); fbProj(C.m[i] === 'cheese' ? 'cheese' : 'ball', bodyPoint(A, C.m[i] === 'ball' ? 'RightFoot' : 'RightHand'), bodyPoint(V, i === 1 ? 'Spine1' : 'Head'), 0.2); } });
+  if (el < 300) { const mv = C.m[0]; ap = seqPose(mv, Math.min(FB_IMPACT[mv] || 120, el * 0.6), {}); vp = POSE.stance; if (C.near && C.near[0]) adx = dirx * 0.45 * el / 300; }
   else {
-    const local = el - FB_HITS[idx];
-    const moves = ['cross', 'knee', 'over', 'elbow', 'upper'];
-    const times = { cross: 120, knee: 140, over: 280, elbow: 140, upper: 190 };
-    ap = seqPose(moves[idx], Math.min(times[moves[idx]] + local * 0.25, times[moves[idx]] + 80), {});
-    vp = [POSE.hitHigh, POSE.hitMid, POSE.hitHigh, POSE.hitHigh, POSE.airhit][idx];
+    const mv = C.m[idx], imp = FB_IMPACT[mv] || 120, local = el - FB_HITS[idx];
+    ap = seqPose(mv, Math.min(imp + local * 0.25, imp + 80), {}) || seqPose('cross', 120, {});
+    vp = C.v[idx];
+    if (C.near && C.near[idx]) adx = dirx * 0.45;
     if (idx === 4) vdy = Math.min(0.6, local / 900);
     if (!cine.hits.has(idx)) {
       cine.hits.add(idx);
-      const part = idx === 1 ? 'Spine1' : 'Head';
+      const part = idx === 1 || idx === 3 && C.eff === 'belly' ? 'Spine1' : 'Head';
       const pos = bodyPoint(V, part);
-      const dirx = Math.sign(V.x - A.x) || 1;
-      fx.bleed(pos, new THREE.Vector3(dirx, 0.4, 0), 45, 3.5); fx.flash(pos, 1.6);
-      fx.shock(pos, 1.6, '#ff3010', 0.4); fx.streak(pos, '#ffd0a0', 30, 9, 0.3, 4, 0.07); PF.chroma = 0.025; PF.zoom = 0.8; PF.fov = 3;
+      fx.bleed(pos, new THREE.Vector3(dirx, 0.4, 0), 45, 3.5); fx.flash(pos, 1.6, C.col);
+      fx.shock(pos, 1.6, C.col, 0.4); fx.streak(pos, '#ffd0a0', 30, 9, 0.3, 4, 0.07); PF.chroma = 0.025; PF.zoom = 0.8; PF.fov = 3;
+      fbEffect(C, idx, A, V, pos, dirx);
+      if (idx === 2 || idx === 4) startXray(V, idx === 2 ? 'Head' : 'Spine1', 430, idx === 2 ? 'ХРУСТЬ!' : 'ПЕРЕЛОМ!');
       sfx('fbhit'); play('hit', 0.8, 1); if (idx % 2 === 0) play('hurt' + (1 + idx % 6), 0.9, 1);
       shake = 0.25; whiteFlash(0.35); V.flash = 1;
     }
   }
-  A.ov = { pose: ap, k: 40 }; V.ov = { pose: vp, k: 30, dy: vdy };
+  A.ov = { pose: ap, k: 40, dx: adx }; V.ov = { pose: vp, k: 30, dy: vdy };
   redFlashLevel = 0.45;
   // камера: смена планов
-  const mid = (A.x + V.x) / 2, dirx = Math.sign(V.x - A.x) || 1;
+  const mid = (A.x + V.x) / 2;
   if (el < 300) return { pos: new THREE.Vector3(A.x - dirx * 1.6, 1.4, 1.9), look: new THREE.Vector3(mid, 1.3, 0), cut: true };
   if (el < 1150) return { pos: new THREE.Vector3(V.x + dirx * 1.3, 1.6, 1.4), look: new THREE.Vector3(V.x, 1.45, 0), cut: true };
   if (el < 2150) return { pos: new THREE.Vector3(mid - dirx * 0.3, 0.5, 2.3), look: new THREE.Vector3(mid, 1.4, 0), cut: true };
@@ -519,9 +678,11 @@ function fatalityFrame(t, dt) {
   let ap = null, vp = dizzy(), vk = 6, vdx = 0, vdy = 0, sq = null, hide = false;
   const vpos = () => bodyPoint(V);
   const K = fin.kind;
-  const bannerAt = { hose: 2700, cheese: 2700, laser: 2500, cane: 3000, belly: 3300, bolt: 2400, bite: 900, scream: 1900, tongue: 1700, spit: 2500, ball: 1400, sky: 3100 }[K] || 2000;
+  const bannerAt = { hose: 4100, cheese: 2700, laser: 2500, cane: 3000, belly: 3300, bolt: 2400, bite: 900, scream: 1900, tongue: 1700, spit: 2500, ball: 1400, sky: 3100 }[K] || 2000;
   if (el > bannerAt) once('banner', () => { showBanner('ДОБИВАНИЕ', '', true); say('Добивание!'); });
   if (el > bannerAt + 2000) once('winner', () => showBanner(`${fin.name} ПОБЕДИЛ`, 'ДОБИВАНИЕ', false));
+  const xrf = XR_FIN[K];
+  if (xrf && el > xrf[0] && el < xrf[0] + 300) once('xray', () => startXray(V, xrf[1], 800, xrf[2]));
 
   if (K === 'bolt') {
     ap = el < 500 ? POSE.victory2 : el < 2300 ? seqPose('bolt', 300, {}) : POSE.victory;
@@ -546,31 +707,56 @@ function fatalityFrame(t, dt) {
       hide = k >= 1;
     }
   } else if (K === 'hose') {
-    ap = el < 2300 ? seqPose('hose', 400, {}) : POSE.victory2;
-    if (el > 200 && el < 2300 && (!fin.np || now() - fin.np > 70)) {
-      fin.np = now();
-      const from = A.rig.nozzle ? A.rig.nozzle.position.clone().add(new THREE.Vector3(dirx * 0.15, 0, 0)) : A.rig.headWorld();
-      const blob = new THREE.Group(); const pm = new THREE.MeshStandardMaterial({ color: '#5a3612', roughness: 0.35 });
-      for (let i = 0; i < 2; i++) { const t2 = new THREE.Mesh(new THREE.TorusGeometry(0.05 - i * 0.015, 0.025, 6, 12), pm); t2.rotation.x = Math.PI / 2; t2.position.y = i * 0.03; blob.add(t2); }
-      const gb = fx.addGib(blob, from, 1, new THREE.Vector3(dirx * rnd(3, 4.5), rnd(1.5, 3.5), rnd(-0.3, 0.3)));
-      gb.trail = false; gb.life = 1.6;
-      if (Math.random() < 0.4) { sfx('fart', 0.8); play('hit', 0.7 + Math.random() * 0.5, 0.7); }
-    }
-    if (el > 500 && el < 2500) {
+    // приезжает говновоз задом, открывает кран и заливает жертву с головой
+    const TR = fin.truck || (fin.truck = buildPooTruck());
+    const stopX = V.x + dirx * 3.7, startX = V.x + dirx * 16;
+    let tx, moving = false;
+    if (el < 700) tx = startX;
+    else if (el < 2000) { const k = (el - 700) / 1300, e = 1 - Math.pow(1 - k, 3); tx = startX + (stopX - startX) * e; moving = k < 0.98; }
+    else if (el < 4500) tx = stopX;
+    else { const k = (el - 4500) / 1100; tx = stopX + dirx * 18 * k * k; moving = true; }
+    TR.g.position.set(tx, 0, -0.9); TR.g.rotation.y = dirx > 0 ? 0 : Math.PI;   // кормой к жертве
+    TR.g.visible = true;
+    const sp = moving ? (el < 2000 ? 1 - (el - 700) / 1300 : 1) : 0;
+    for (const w of TR.wheels) w.rotation.z += sp * 0.5 * dirx;
+    TR.body.position.y = 0.05 * Math.sin(t * 30) * sp + (el > 1950 && el < 2150 ? -0.06 : 0);
+    TR.beacon.material.emissiveIntensity = Math.sin(t * 14) > 0 ? 4 : 0.2;
+    if (moving && Math.random() < 0.5) fx.dust(TR.exhaust.getWorldPosition(new THREE.Vector3()), 1, '#555', 0.4, 0.4);
+    if (el > 700) once('engine', () => { sfx('engine'); sfx('horn'); smallText('ГОВНОВОЗ ВЫЗВАН!', '#f07a18', 1100); });
+    if (el > 1850) once('brake', () => sfx('brake'));
+    // водитель свистит и показывает на жертву
+    ap = el < 700 ? POSE.victory2 : el < 2200 ? P({ hR: [-0.6 * 1, 1.5, 0.45], hL: [0.25, 1.75, 0.15] }, POSE.stance) : el < 4300 ? seqPose('hose', 400, {}) : POSE.victory;
+    // кран открывается — поток
+    const valve = TR.valve.getWorldPosition(new THREE.Vector3());
+    TR.hatch.rotation.z = el > 2100 && el < 4300 ? Math.min(1.4, (el - 2100) / 200) : Math.max(0, 1.4 - (el - 4300) / 200);
+    if (el > 2200) once('gush', () => { sfx('gush'); sfx('fart', 1.6); });
+    if (el > 2200 && el < 4200) {
+      if (!fin.np || now() - fin.np > 30) {
+        fin.np = now();
+        const blob = new THREE.Mesh(POO.geo, POO.mat[Math.random() < 0.3 ? 1 : 0]); blob.scale.setScalar(rnd(0.7, 1.5));
+        const dx = V.x - valve.x, T = 0.45, vy = (1.7 - valve.y + 4.9 * T * T) / T;
+        const gb = fx.addGib(blob, valve, 1, new THREE.Vector3(dx / T + rnd(-0.6, 0.6), vy + rnd(-0.6, 0.6), 0.9 / T + rnd(-0.4, 0.4)));
+        gb.trail = false; gb.life = 1.2;
+        if (Math.random() < 0.35) fx.spark(new THREE.Vector3(V.x + rnd(-0.3, 0.3), rnd(0.6, 1.9), 0), '#5a3612', 8, 2.5, 0.5, 6);
+        if (Math.random() < 0.12) sfx('splat');
+      }
       if (!pooPile) { pooPile = new THREE.Group(); scene.add(pooPile); }
-      const k = clamp((el - 500) / 1900, 0, 1);
-      while (pooPile.children.length < Math.floor(k * 40)) {
-        const i = pooPile.children.length, h = (i / 40) * 1.9;
-        const s = new THREE.Mesh(new THREE.SphereGeometry(rnd(0.12, 0.22) * (1 - h / 2.6), 10, 8), new THREE.MeshStandardMaterial({ color: i % 3 ? '#5a3612' : '#6a4420', roughness: 0.35 }));
-        const a = rnd(0, 6.28), rr = (1 - h / 2.1) * 0.38;
-        s.position.set(Math.cos(a) * rr, h, Math.sin(a) * rr); s.castShadow = true; pooPile.add(s);
+      const k = clamp((el - 2350) / 1700, 0, 1), N = 70;
+      while (pooPile.children.length < Math.floor(k * N)) {
+        const i = pooPile.children.length, h = (i / N) * 2.3;
+        const s2 = new THREE.Mesh(POO.geo, POO.mat[i % 3 ? 0 : 1]);
+        const a = rnd(0, 6.28), rr = Math.max(0.05, (1 - h / 2.5) * 0.55);
+        s2.scale.setScalar(rnd(1.4, 2.6) * (1 - h / 3)); s2.position.set(Math.cos(a) * rr, h, Math.sin(a) * rr); s2.castShadow = true; pooPile.add(s2);
       }
       pooPile.position.set(V.x, 0, 0);
-      vp = dizzy(); vp.hL = [0.3, 1.8, 0.1]; vp.hR = [-0.3, 1.8, 0.1]; vk = 10;
-      if (Math.random() < 0.15) sfx('splat');
-    }
-    if (el > 2400) { hide = true; once('flies', () => { sfx('fart', 1.4); smallText('ЗАКОПАН!', '#c08a40', 1500); }); }
-    if (pooPile && el > 2400) for (let i = 0; i < 3; i++) fx.glowAt(new THREE.Vector3(V.x + Math.cos(t * 7 + i * 2) * 0.6, 1.4 + Math.sin(t * 9 + i) * 0.3, Math.sin(t * 7 + i * 2) * 0.4), '#202020', 0.05);
+      vp = dizzy(); vp.hL = [0.3, 1.85, 0.1]; vp.hR = [-0.3, 1.85, 0.1]; vk = 10;
+    } else if (el < 2200) { vp = P({ hL: [0.35, 1.6, 0.3], hR: [-0.35, 1.6, 0.3], sp: -0.3 }, POSE.stance); vk = 8; }   // жертва в ужасе
+    if (el > 3900) { hide = true; once('flies', () => { smallText('ЗАЛИТ!', '#c08a40', 1500); sfx('fart', 1.4); }); }
+    if (el > 4500) once('bye', () => { sfx('horn'); sfx('engine'); });
+    if (pooPile && el > 3900) for (let i = 0; i < 4; i++) fx.glowAt(new THREE.Vector3(V.x + Math.cos(t * 7 + i * 2) * 0.7, 2.0 + Math.sin(t * 9 + i) * 0.3, Math.sin(t * 7 + i * 2) * 0.4), '#202020', 0.05);
+    // камера: широкий план с машиной, затем на кучу
+    const cx = el < 2200 ? (V.x + tx) / 2 : V.x + dirx * 1.2;
+    fin.cam = { pos: new THREE.Vector3(cx - dirx * 0.8, 2.0, el < 2200 ? 8.5 : 6.2), look: new THREE.Vector3(cx, 1.2, -0.3), cut: false };
   } else if (K === 'cheese') {
     ap = el < 700 ? seqPose('rats', 300, {}) : POSE.victory2;
     if (el > 300 && !ratSwarm) {
@@ -844,6 +1030,7 @@ function fatalityFrame(t, dt) {
   }
   if (ap) A.ov = { pose: ap, k: 20 };
   V.ov = { pose: vp, k: vk, dx: vdx, dy: vdy, sq, hide };
+  if (fin.cam && K === 'hose') return fin.cam;
   return fatalCam(V, el, K === 'sky' ? 4400 : 3800, vdy);
 }
 function fatalCam(V, el, dur, vdy = 0) {
@@ -857,10 +1044,51 @@ function fatalCam(V, el, dur, vdy = 0) {
   const ly = 1.0 + up * 0.5;
   return { pos: new THREE.Vector3(cx + Math.sin(ang) * d, 1.3 + k * 0.3 + up * 0.25, Math.cos(ang) * d), look: new THREE.Vector3(cx, ly, 0), cut: false };
 }
+const POO = { geo: new THREE.SphereGeometry(0.1, 10, 8), mat: [new THREE.MeshStandardMaterial({ color: '#5a3612', roughness: 0.3 }), new THREE.MeshStandardMaterial({ color: '#6e4a1e', roughness: 0.4 })] };
+let TRUCK_PARTS = null;
+function buildPooTruck() {   // оранжевый говновоз с цистерной
+  if (!TRUCK_PARTS) {
+    const c = document.createElement('canvas'); c.width = 512; c.height = 128; const g = c.getContext('2d');
+    g.fillStyle = '#e8e4da'; g.fillRect(0, 0, 512, 128); g.fillStyle = '#f07a18'; g.fillRect(0, 0, 512, 18); g.fillRect(0, 110, 512, 18);
+    g.fillStyle = '#2a1a0a'; g.font = 'bold 54px Arial'; g.textAlign = 'center'; g.fillText('АССЕНИЗАЦИЯ', 256, 80);
+    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+    TRUCK_PARTS = {
+      orange: new THREE.MeshStandardMaterial({ color: '#f07a18', roughness: 0.45, metalness: 0.2 }), dark: new THREE.MeshStandardMaterial({ color: '#1a1a1a', roughness: 0.7 }),
+      glass: new THREE.MeshStandardMaterial({ color: '#1a2a40', roughness: 0.1, metalness: 0.6 }), steel: new THREE.MeshStandardMaterial({ color: '#9aa0a8', roughness: 0.3, metalness: 0.9 }),
+      tank: new THREE.MeshStandardMaterial({ map: tex, roughness: 0.4, metalness: 0.15 }), tire: new THREE.MeshStandardMaterial({ color: '#111', roughness: 0.9 }),
+      light: new THREE.MeshStandardMaterial({ color: '#fff6d0', emissive: '#fff2c0', emissiveIntensity: 3 }),
+      wheel: new THREE.CylinderGeometry(0.42, 0.42, 0.3, 18), hub: new THREE.CylinderGeometry(0.2, 0.2, 0.32, 10),
+    };
+  }
+  const M = TRUCK_PARTS, g = new THREE.Group(), body = new THREE.Group(); g.add(body);
+  const box = (w, h, d, m, x, y, z) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y, z); o.castShadow = true; body.add(o); return o; };
+  // рама, кабина (впереди, +x), цистерна сзади
+  box(5.6, 0.25, 1.3, M.dark, 0, 0.75, 0);
+  box(1.5, 1.6, 2.1, M.orange, 2.15, 1.7, 0); box(0.05, 0.75, 1.8, M.glass, 2.92, 2.05, 0); box(1.0, 0.6, 0.05, M.glass, 2.2, 2.05, 1.06); box(1.0, 0.6, 0.05, M.glass, 2.2, 2.05, -1.06);
+  box(0.3, 0.5, 2.1, M.orange, 2.95, 1.1, 0); box(0.08, 0.2, 2.15, M.steel, 3.05, 0.95, 0);
+  for (const z of [-0.75, 0.75]) box(0.06, 0.18, 0.3, M.light, 3.12, 1.15, z);
+  const tank = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.0, 3.7, 28), M.tank); tank.rotation.z = Math.PI / 2; tank.rotation.x = Math.PI; tank.position.set(-0.75, 1.9, 0); tank.castShadow = true; body.add(tank);
+  for (const x of [-2.6, 1.1]) { const cap = new THREE.Mesh(new THREE.CylinderGeometry(1.02, 1.02, 0.08, 28), M.orange); cap.rotation.z = Math.PI / 2; cap.position.set(x, 1.9, 0); body.add(cap); }
+  const hatch = new THREE.Group(); hatch.position.set(-2.66, 1.3, 0); body.add(hatch);
+  const hm = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.06, 16), M.steel); hm.rotation.z = Math.PI / 2; hm.position.set(-0.03, -0.2, 0); hatch.add(hm);
+  const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.4, 12), M.steel); pipe.rotation.z = Math.PI / 2; pipe.position.set(-2.55, 1.1, 0); body.add(pipe);
+  const valve = new THREE.Object3D(); valve.position.set(-2.85, 1.1, 0); body.add(valve);
+  const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 8), new THREE.MeshStandardMaterial({ color: '#ff8a00', emissive: '#ff7000', emissiveIntensity: 3 })); beacon.position.set(2.1, 2.6, 0); body.add(beacon);
+  const exhaust = new THREE.Object3D(); exhaust.position.set(1.4, 2.6, -0.9); body.add(exhaust);
+  box(0.08, 1.2, 0.08, M.steel, 1.4, 2.0, -0.9);
+  const wheels = [];
+  for (const x of [2.1, -1.2, -2.1]) for (const z of [-0.95, 0.95]) {
+    const w = new THREE.Group(); const tr = new THREE.Mesh(M.wheel, M.tire); tr.rotation.x = Math.PI / 2; w.add(tr); const hb = new THREE.Mesh(M.hub, M.steel); hb.rotation.x = Math.PI / 2; w.add(hb);
+    w.position.set(x, 0.42, z); tr.castShadow = true; g.add(w); wheels.push(w);
+  }
+  scene.add(g);
+  return { g, body, wheels, hatch, valve, beacon, exhaust };
+}
 function clearFatality() {
   if (scanBar) { scene.remove(scanBar); scanBar = null; }
   if (ratSwarm) { for (const s of ratSwarm) scene.remove(s.r); ratSwarm = null; }
   if (pooPile) { scene.remove(pooPile); pooPile = null; }
+  if (fin && fin.truck) { scene.remove(fin.truck.g); fin.truck = null; }
   if (bigBall) { scene.remove(bigBall); bigBall = null; }
   if (acid) { scene.remove(acid); acid = null; }
   for (const v of F.values()) v.ov = null;
@@ -878,6 +1106,12 @@ function updateCamera(dt, t) {
   if (!cine && !fin) for (const v of F.values()) v.ov = null;
   if (c) { pos = c.pos; look = c.look; cut = c.cut; kk = 10; }
   else if (fz) { pos = fz.pos; look = fz.look; kk = 3; }
+  updateXray();
+  if (xray && (c || fz)) {   // рентген: камера наезжает на ломающуюся кость
+    const bp = xray.v.rig.boneWorld(xray.part === 'Spine1' ? 'Spine1' : xray.part, new THREE.Vector3());
+    const side = Math.sign(camPos.x - bp.x) || 1;
+    pos = new THREE.Vector3(bp.x + side * 0.55, bp.y + 0.12, 1.05); look = bp; kk = 14;
+  }
   else if ($('lobby').style.display !== 'none' && previewRig && !Q.get('cam')) {
     pos = new THREE.Vector3(1.25, 1.5, 3.0); look = new THREE.Vector3(2.15, 1.2, 0); kk = 4;
   } else if (S && S.fighters.length === 2 && F.size === 2) {

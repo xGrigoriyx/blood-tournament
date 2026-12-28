@@ -286,25 +286,57 @@ export class FX {
     this.tongues.push({ g, m, tip, from: from.clone(), dirX, len, t: 0, dur, follow: null });
     return this.tongues[this.tongues.length - 1];
   }
-  gib(pos, color, n = 10, faceChar = null) {
-    const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.5 });
-    const bone = new THREE.MeshStandardMaterial({ color: '#efe6d0', roughness: 0.6 });
-    const red = new THREE.MeshStandardMaterial({ color: '#7a0000', roughness: 0.3 });
-    for (let i = 0; i < n; i++) {
-      const r = Math.random();
-      let m;
-      if (r < 0.4) m = new THREE.Mesh(new THREE.BoxGeometry(rnd(0.08, 0.22), rnd(0.08, 0.3), rnd(0.08, 0.2)), mat);
-      else if (r < 0.65) m = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, rnd(0.2, 0.45), 6), bone);
-      else m = new THREE.Mesh(new THREE.IcosahedronGeometry(rnd(0.05, 0.12), 0), red);
-      this.addGib(m, pos, 1);
+  // общие геометрии/материалы ошмётков (без утечек памяти)
+  gibAssets() {
+    if (this._ga) return this._ga;
+    const bone = new THREE.MeshStandardMaterial({ color: '#efe6d0', roughness: 0.55 });
+    const boneG = new THREE.Group();
+    const G = {
+      meat: [new THREE.BoxGeometry(0.12, 0.16, 0.1), new THREE.BoxGeometry(0.2, 0.1, 0.12), new THREE.DodecahedronGeometry(0.08, 0), new THREE.BoxGeometry(0.07, 0.22, 0.08)],
+      shaft: new THREE.CylinderGeometry(0.022, 0.022, 0.32, 6), knob: new THREE.SphereGeometry(0.035, 8, 6),
+      rib: new THREE.TorusGeometry(0.12, 0.012, 5, 12, Math.PI * 0.9), vert: new THREE.CylinderGeometry(0.035, 0.035, 0.04, 8),
+      organ: new THREE.IcosahedronGeometry(0.07, 1), skull: new THREE.SphereGeometry(0.1, 14, 10), jaw: new THREE.BoxGeometry(0.11, 0.04, 0.08),
+    };
+    const M = { bone, red: new THREE.MeshStandardMaterial({ color: '#7a0000', roughness: 0.25 }), dark: new THREE.MeshStandardMaterial({ color: '#4a0008', roughness: 0.35 }),
+      sock: new THREE.MeshStandardMaterial({ color: '#101010', roughness: 1 }), meat: {} };
+    void boneG;
+    return (this._ga = { G, M });
+  }
+  meatMat(color) { const A = this.gibAssets(); return A.M.meat[color] || (A.M.meat[color] = new THREE.MeshStandardMaterial({ color, roughness: 0.5 })); }
+  boneGib(kind) {   // кость: бедро с мыщелками, ребро, позвонок, череп
+    const { G, M } = this.gibAssets();
+    if (kind === 'rib') return new THREE.Mesh(G.rib, M.bone);
+    if (kind === 'vert') return new THREE.Mesh(G.vert, M.bone);
+    if (kind === 'skull') {
+      const g = new THREE.Group(); const sk = new THREE.Mesh(G.skull, M.bone); sk.scale.set(1, 1.1, 1.15); g.add(sk);
+      for (const sx of [-1, 1]) { const e = new THREE.Mesh(G.knob, M.sock); e.scale.setScalar(0.9); e.position.set(sx * 0.04, 0.01, 0.09); g.add(e); }
+      const j = new THREE.Mesh(G.jaw, M.bone); j.position.set(0, -0.09, 0.04); g.add(j); return g;
     }
+    const g = new THREE.Group(); g.add(new THREE.Mesh(G.shaft, M.bone));
+    for (const sy of [-1, 1]) for (const sx of [-1, 1]) { const k = new THREE.Mesh(G.knob, M.bone); k.position.set(sx * 0.02, sy * 0.16, 0); g.add(k); }
+    return g;
+  }
+  gib(pos, color, n = 10, faceChar = null) {
+    const { G, M } = this.gibAssets(), mm = this.meatMat(color);
+    const N = Math.round(n * 1.8);
+    for (let i = 0; i < N; i++) {   // мясо и одежда
+      const m = new THREE.Mesh(G.meat[i % 4], Math.random() < 0.55 ? mm : (Math.random() < 0.5 ? M.red : M.dark));
+      m.scale.setScalar(rnd(0.6, 1.4)); this.addGib(m, pos, rnd(0.9, 1.5));
+    }
+    for (let i = 0; i < Math.round(n * 1.1); i++) { const m = this.boneGib(['long', 'rib', 'vert', 'rib'][i % 4]); m.scale.setScalar(rnd(0.7, 1.2)); this.addGib(m, pos, rnd(1, 1.7)); }
+    for (let i = 0; i < Math.round(n * 0.5); i++) this.addGib(new THREE.Mesh(G.organ, M.red), pos, rnd(0.8, 1.3));
+    // фонтан крови во все стороны
+    this.bleed(pos, _p.set(0, 1, 0), n * 14, 5.5, 1.8);
+    this.bleed(pos, _p.set(1, 0.4, 0), n * 5, 4, 1.2); this.bleed(pos, _p.set(-1, 0.4, 0), n * 5, 4, 1.2);
+    this.mist(pos, 10, '#7a0000', 1.1); this.streak(pos, '#ff3030', n * 3, 8, 0.4, 6, 0.06);
+    for (let i = 0; i < Math.round(n * 0.8); i++) this.decal(pos.x + rnd(-1.6, 1.6), rnd(-0.8, 0.8), rnd(0.15, 0.55));
     if (faceChar) {   // голова с наклейкой
       const head = new THREE.Group();
       const sph = new THREE.Mesh(new THREE.SphereGeometry(0.12, 16, 12), new THREE.MeshStandardMaterial({ color: '#e8c0a0', roughness: 0.6 })); head.add(sph);
       const face = new THREE.Mesh(new THREE.CircleGeometry(0.13, 24), new THREE.MeshStandardMaterial({ map: faceTexture(faceChar), emissive: '#fff', emissiveMap: faceTexture(faceChar), emissiveIntensity: 0.2 }));
       face.position.z = 0.135; head.add(face);
       this.addGib(head, pos, 1.3);
-    }
+    } else if (n >= 4) this.addGib(this.boneGib('skull'), pos, 1.4);
   }
   addGib(m, pos, k = 1, vel = null) {
     m.castShadow = true;
@@ -312,6 +344,7 @@ export class FX {
     this.scene.add(m);
     const g = { m, v: vel ? vel.clone() : new THREE.Vector3(rnd(-3, 3) * k, rnd(2, 6) * k, rnd(-2, 2) * k), w: new THREE.Vector3(rnd(-9, 9), rnd(-9, 9), rnd(-9, 9)), life: 9, trail: true };
     this.gibs.push(g);
+    if (this.gibs.length > 160) { const old = this.gibs.shift(); this.scene.remove(old.m); }
     return g;
   }
   clearGibs() { for (const g of this.gibs) this.scene.remove(g.m); this.gibs = []; }
