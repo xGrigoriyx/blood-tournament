@@ -246,7 +246,7 @@ function onAttack(p, btn, t) {
     emit('teleport', { id: p.id, x: p.x, quiet: true });
     match.phase = 'fatality';
     match.finisher = { by: p.id, victim: o.id, kind, t };
-    match.phaseUntil = t + (kind === 'sky' ? 4400 : 3800);
+    match.phaseUntil = t + (kind === 'sky' ? 4400 : kind === 'hose' ? 5600 : 3800);
     p.action = 'fatality'; p.actionT = t; p.vx = 0; p.facing = o.x >= p.x ? 1 : -1;
     emit('fatality', { by: p.id, victim: o.id, kind, x: o.x, name: p.name, char: p.char });
     return;
