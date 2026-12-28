@@ -10,7 +10,7 @@ let BASE = null;
 const BASES = {};
 // свои модели бойцов (аватары из селфи)
 const CANE_DIR = -1, CANE_UP = 1;
-const CUSTOM = { ball: '/models/ball.glb', hair: '/models/hair.glb', fang: '/models/fang.glb', fat: '/models/fat.glb' };
+const CUSTOM = { ball: '/models/ball.glb', hair: '/models/hair.glb', fang: '/models/fang.glb', fat: '/models/fat.glb', ded: '/models/ded.glb' };
 export async function loadBase() {
   if (BASE) return BASE;
   const loader = new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder);   // сжатые модели (EXT_meshopt_compression)
